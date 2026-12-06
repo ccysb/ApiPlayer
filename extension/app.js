@@ -56,7 +56,8 @@ function app() {// 应用函数
         _playToken: 0,
         _sniffController: null,
         _progressRAF: null,
-        _imgRatios: {},
+        _imgRatios: {},        // { 图片URL: height/width }，缓存避免二次进入跳动
+        _animWall: false,      // 仅图片加载导致的防抖重排才做位移动画
         _wallRetry: 0,
         _wallRO: null,
         _wallRaf: 0,
@@ -165,6 +166,7 @@ function app() {// 应用函数
             const colCount = Math.max(1, Math.floor(containerWidth / minColWidth));
             const colItemWidth = containerWidth / colCount - gap;
             const nodes = Array.from(wrap.children).filter(n => n.classList && n.classList.contains('ts-wf-item'));
+            wrap.classList.toggle('is-anim', !!this._animWall);
             nodes.forEach(item => {
                 item.style.width = colItemWidth + 'px';
                 this._watchWallImages(item);
@@ -195,7 +197,9 @@ function app() {// 应用函数
             if (this._wallRaf) cancelAnimationFrame(this._wallRaf);
             this._wallRaf = requestAnimationFrame(() => {
                 this._wallRaf = 0;
+                this._animWall = true;
                 this.relayoutMainWall();
+                this._animWall = false;
             });
         },
         _ensureWallRO() {
@@ -211,35 +215,33 @@ function app() {// 应用函数
                 if (n.classList && n.classList.contains('ts-wf-item')) this._wallRO.observe(n);
             });
         },
-        _watchWallImages(item) {
+        _applyWallRatio(item) {// 图片真实比例（height/width）写入内联；已知返回 true
             const img = item.querySelector ? item.querySelector('img') : null;
-            if (!img) return;
+            if (!img) return false;
             const media = img.parentElement;
-            const apply = () => {
-                const url = img.currentSrc || img.src || '';
-                let ratio = url ? this._imgRatios[url] : 0;
-                if (!ratio && img.complete && img.naturalWidth > 0) {
-                    ratio = img.naturalHeight / img.naturalWidth;
-                    if (ratio > 0 && url) this._imgRatios[url] = ratio;
-                }
-                if (ratio > 0 && media) media.style.aspectRatio = '1 / ' + ratio;
-            };
-            apply();
-            if (img.__wallBound) return;
-            img.__wallBound = true;
-            // 不能只在 !img.complete 时监听：缓存命中 / 解码延迟的 complete 状态会漏掉后续 load，导致比例定了却不重排
-            const onReady = () => {
-                img.removeEventListener('load', onReady);
-                img.removeEventListener('error', onReady);
-                apply();
-                this._scheduleWallRelayout();
-            };
-            img.addEventListener('load', onReady);
-            img.addEventListener('error', onReady);
+            if (!media) return false;
+            const url = img.currentSrc || img.src || '';
+            let ratio = url ? this._imgRatios[url] : 0;
+            if (!ratio && img.complete && img.naturalWidth > 0) {
+                ratio = img.naturalHeight / img.naturalWidth;
+                if (ratio > 0 && url) this._imgRatios[url] = ratio;
+            }
+            if (ratio > 0) { media.style.aspectRatio = '1 / ' + ratio; return true; }
+            return false;
+        },
+        _watchWallImages(item) {// 未测出比例的图片挂 once 监听，加载完成后按真实比例重排
+            if (!item.querySelector) return;
+            if (this._applyWallRatio(item)) return;
+            const img = item.querySelector('img');
+            if (!img) return;
+            const done = () => { if (this._applyWallRatio(item)) this._scheduleWallRelayout(); };
+            img.addEventListener('load', done, { once: true });
+            img.addEventListener('error', done, { once: true });
         },
         clearWallStyle(wrap) {
             if (!wrap) return;
             wrap.style.height = '';
+            wrap.classList.remove('is-anim');
             Array.from(wrap.children).forEach(n => {
                 if (n.classList && n.classList.contains('ts-wf-item')) {
                     n.style.width = ''; n.style.left = ''; n.style.top = '';
@@ -1388,19 +1390,6 @@ function app() {// 应用函数
             if (this.his.length > 200) this.his = this.his.slice(0, 200);
             localStorage.setItem('cms_his', JSON.stringify(this.his));
         },
-        fallbackCopy(text) {// 复制文本到剪贴板
-            const ta = document.createElement('textarea');
-            ta.value = text;
-            document.body.appendChild(ta);
-            ta.select();
-            try {
-                document.execCommand('copy');
-                alert('已复制')
-            } catch (e) {
-                alert('复制失败')
-            }
-            document.body.removeChild(ta);
-        },
         createHls() {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
             // hls.js 默认 debug:false，但显式声明并在 logger 层拦截，防止版本默认值变化或误开导致刷屏。
             // log/info（含逐分片加载信息）默认静默；warn/error 保留，但做节流避免错误风暴刷屏。
@@ -1499,14 +1488,6 @@ function app() {// 应用函数
             const cur = this.getPlayerTime();
             if (dur <= 0 || cur <= 0) return 0;
             return Math.max(0, dur - cur);
-        },
-        shareCurrent() {// 分享当前视频
-            const text = location.origin + '?v=' + encodeURIComponent(this.currentItem ? this.currentItem.vod_id : '');
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(text).then(() => alert('分享链接已复制')).catch(() => this.fallbackCopy(text));
-            } else {
-                this.fallbackCopy(text);
-            }
         },
         downloadCurrent() {// 下载当前视频
             const eps = this.currentEps();
