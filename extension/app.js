@@ -1265,16 +1265,24 @@ function app() {// 应用函数
                 '<video id="pv" controls autoplay playsinline webkit-playsinline class="w-full h-full bg-black object-contain"><\/video>';
             const v = document.getElementById('pv');
             const isM3u8 = url.includes('.m3u8');
+            const h = this.his.find(x => String(x.vod_id) === String(this.currentItem.vod_id));
+            const hasHis = !!(h && h.last_source_index === this.playSrc && h.last_episode_index === this.playEp && h.last_time > 0);
+            const wantIntro = this._skip.skipIntro && this._skip.introTime > 0;
             if (isM3u8 && window.Hls && Hls.isSupported()) {
                 this.destroyHls();
-                this._hls = this.createHls();
+                // 起播定位代替起播后 seek（历史进度优先于片头跳过）：hls 内部会把 startPosition
+                // clamp 到有效分片区间，避免"先从 0 加载再 seek"跨越 #EXT-X-DISCONTINUITY
+                // （片头/正片 AES-128 加密切换）时密钥与分片加载竞态导致 .ts 加载错误
+                let startPos = -1;
+                if (hasHis) startPos = h.last_time;
+                else if (wantIntro) startPos = this._skip.introTime;
+                this._hls = this.createHls(startPos);
                 this._hls.loadSource(url);
                 this._hls.attachMedia(v);
             } else {
                 v.src = url;
             }
             v.playbackRate = parseFloat(this.playSpeed) || 1;
-            const h = this.his.find(x => String(x.vod_id) === String(this.currentItem.vod_id));
             const doSeek = (target) => {
                 try {
                     if (!(target > 0)) return;
@@ -1283,12 +1291,14 @@ function app() {// 应用函数
                     if (target < v.duration - 5) v.currentTime = target;
                 } catch (e) {}
             };
-            if (h && h.last_source_index === this.playSrc && h.last_episode_index === this.playEp && h.last_time) {
-                v.addEventListener('loadedmetadata', () => doSeek(h.last_time), { once: true });
-            }
-            // 片头跳过：视频可播放后跳到指定秒数
-            if (this._skip.skipIntro && this._skip.introTime > 0) {
-                v.addEventListener('loadedmetadata', () => doSeek(this._skip.introTime), { once: true });
+            // loadedmetadata seek 仅用于非 hls 路径（直链 mp4 等）；hls 已由 startPosition 起播定位
+            if (!this._hls) {
+                if (hasHis) {
+                    v.addEventListener('loadedmetadata', () => doSeek(h.last_time), { once: true });
+                }
+                if (wantIntro) {
+                    v.addEventListener('loadedmetadata', () => doSeek(this._skip.introTime), { once: true });
+                }
             }
             // 片尾跳过：距结束还剩 outroTime 秒时跳下一集
             let outroFired = false;
@@ -1329,7 +1339,12 @@ function app() {// 应用函数
                         if (window.Hls && Hls.isSupported()) {
                             // 关键：Hls 实例必须交给 app 持有，关闭时才能销毁并停止 .ts 分片下载
                             this.destroyHls();
-                            this._hls = this.createHls();
+                            // 起播定位代替起播后 seek（历史进度优先于片头跳过），避免跨加密切换区竞态
+                            const h = this.his.find(x => String(x.vod_id) === String(this.currentItem.vod_id));
+                            let startPos = -1;
+                            if (h && h.last_source_index === this.playSrc && h.last_episode_index === this.playEp && h.last_time > 0) startPos = h.last_time;
+                            else if (this._skip.skipIntro && this._skip.introTime > 0) startPos = this._skip.introTime;
+                            this._hls = this.createHls(startPos);
                             this._hls.loadSource(m3u8Url);
                             this._hls.attachMedia(video);
                         } else {
@@ -1341,8 +1356,8 @@ function app() {// 应用函数
             this._art.on('ready', () => {
                 try {
                     this._art.video.playbackRate = parseFloat(this.playSpeed) || 1;
-                    // 片头跳过
-                    if (!introSkipped && this._skip.skipIntro && this._skip.introTime > 0) {
+                    // 片头跳过：仅直链视频（非 hls）需要；hls 已由 startPosition 起播定位，避免覆盖历史进度
+                    if (!introSkipped && !this._hls && this._skip.skipIntro && this._skip.introTime > 0) {
                         introSkipped = true;
                         const dur = this._art.video.duration;
                         // 直播窗口流 duration 无效时跳过 seek，避免请求已滚出的分片
@@ -1417,7 +1432,7 @@ function app() {// 应用函数
             }
             document.body.removeChild(ta);
         },
-        createHls() {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
+        createHls(startPos) {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
             // hls.js 默认 debug:false，但显式声明并在 logger 层拦截，防止版本默认值变化或误开导致刷屏。
             // log/info（含逐分片加载信息）默认静默；warn/error 保留，但做节流避免错误风暴刷屏。
             const self = this;
@@ -1436,7 +1451,11 @@ function app() {// 应用函数
                 warn: throttled('warn'),
                 error: throttled('error')
             };
-            const hls = new Hls({ debug: false, logger: logger, enableWorker: true });
+            const cfg = { debug: false, logger: logger, enableWorker: true };
+            // 起播定位（跳过片头/历史进度）：hls 内部会把 startPosition clamp 到有效分片区间，
+            // 且直接从目标分片开始加载，避免起播后 seek 跨加密切换区产生竞态
+            if (startPos > 0) cfg.startPosition = startPos;
+            const hls = new Hls(cfg);
             // 跳过片头 seek 等场景可能触发 fatal 错误（媒体缓冲异常 / 分片已滚出播放列表），
             // 不处理会直接卡死无法播放：按错误类型自动恢复
             hls.on(Hls.Events.ERROR, function (evt, data) {
@@ -1448,6 +1467,10 @@ function app() {// 应用函数
                         // 清单本身加载失败说明地址失效，恢复无意义；分片级失败重启加载
                         var details = data.details || '';
                         if (details.indexOf('MANIFEST_') === 0) { hls.destroy(); return; }
+                        // 密钥加载失败（常见于定位到 AES-128 加密切换区）：回退到开头放弃跳过，先保播放
+                        if (details === Hls.ErrorDetails.KEY_LOAD_ERROR && hls.media) {
+                            try { hls.media.currentTime = 0; } catch (e) {}
+                        }
                         hls.startLoad();
                     } else {
                         hls.destroy();
