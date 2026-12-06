@@ -1084,6 +1084,11 @@ function app() {// 应用函数
             this.currentUrlType = 'unknown';
             return 'unknown';
         },
+        toM3u8ProxyUrl(u) {// m3u8 走服务端代理改写：分片绝对化 + AES 密钥/初始化段代理转发，解决跨域密钥被 CORS/防盗链拒绝
+            if (this.directMode) return u; // 扩展直连无代理服务，保持原地址
+            const base = String(this.cfg.apiProxy || '').trim().replace(/\/+$/, '');
+            return (base || '') + '/?m3u8=' + encodeURIComponent(u) + '&skip=0';
+        },
         rebuildM3u8Url() {// 重建构建m3u8播放地址
             const eps = this.currentEps();
             if (!eps[this.playEp]) return;
@@ -1133,6 +1138,7 @@ function app() {// 应用函数
         },
         renderPlayerWithUrl(url) {// 渲染播放器
             this._playToken++; // 作废仍在等待中的异步嗅探结果
+            if (url && url.includes('.m3u8')) url = this.toM3u8ProxyUrl(url);
             const box = document.getElementById('playerBox');
             this.destroyPlayers();
             box.innerHTML = '<div class="sm:absolute inset-0 flex items-center justify-center"><div class="w-full h-full" id="playerMount"></div></div>';
@@ -1233,7 +1239,8 @@ function app() {// 应用函数
                 this.sniffedUrlType = '';
             }
             if (token !== this._playToken || !this.showPlayer) return;
-            const url = playUrl;
+            let url = playUrl;
+            if (url && url.includes('.m3u8')) url = this.toM3u8ProxyUrl(url);
             const box = document.getElementById('playerBox');
             this.destroyPlayers();
             box.innerHTML = '<div class="sm:absolute inset-0 flex items-center justify-center"><div class="w-full h-full" id="playerMount"></div></div>';

@@ -217,3 +217,33 @@ test('/parse/ 非法编码序列不崩溃，返回 JSON 错误响应', async () 
     assert.ok(res.status === 200 || res.status === 500);
     await res.json(); // 响应体必为合法 JSON
 });
+
+test('/?m3u8= 改写 AES 密钥 URI 为同源代理转发', async (t) => {
+    const m3u8 = [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-KEY:METHOD=AES-128,URI="https://ks.example.com/key.key",IV=0x1234',
+        '#EXTINF:5,',
+        'seg0.ts',
+        ''
+    ].join('\n');
+    t.mock.method(globalThis, 'fetch', async () => new Response(m3u8, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
+    const res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/index.m3u8') + '&skip=0'));
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    // 密钥 URI 被改写为同源代理，ref 携带源站地址供防盗链校验
+    assert.ok(text.includes('#EXT-X-KEY:METHOD=AES-128,URI="http://localhost/?u=https%3A%2F%2Fks.example.com%2Fkey.key&ref='));
+    assert.ok(text.includes('https://src.example.com/seg0.ts')); // 分片仍为绝对 URL 直连
+    assert.ok(!text.includes('skip')); // skip=0 时不跳过任何分片
+});
+
+test('/?u= 代理二进制安全转发并携带 Referer', async (t) => {
+    const keyBytes = new Uint8Array([0, 1, 2, 250, 251, 252]);
+    const mock = t.mock.method(globalThis, 'fetch', async () => new Response(keyBytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
+    const res = await worker.fetch(new Request('http://localhost/?u=' + encodeURIComponent('https://ks.example.com/key.key') + '&ref=' + encodeURIComponent('https://src.example.com/index.m3u8')));
+    assert.equal(res.status, 200);
+    const buf = new Uint8Array(await res.arrayBuffer());
+    assert.deepEqual(Array.from(buf), [0, 1, 2, 250, 251, 252]); // 二进制不被 text 损坏
+    const init = mock.mock.calls[0].arguments[1];
+    assert.equal(init.headers['Referer'], 'https://src.example.com/index.m3u8'); // 防盗链 Referer 转发
+});

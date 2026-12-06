@@ -71,7 +71,7 @@ function extractVideoFromJson(data) {
     return null;
 }
 
-async function handleM3u8Proxy(rawUrl, skip = 1, debug = false) {
+async function handleM3u8Proxy(rawUrl, skip = 1, debug = false, origin = '') {
     let target = decodeURIComponent(rawUrl);
     if (!target.startsWith('http')) target = 'https:' + target;
     const base = target.substring(0, target.lastIndexOf('/') + 1);
@@ -138,6 +138,14 @@ async function handleM3u8Proxy(rawUrl, skip = 1, debug = false) {
 
     text = text.split('\n').map(line => {
         const t = line.trim();
+        // AES-128 密钥 / fMP4 初始化段：跨域 URI 会被浏览器拦截（CORS/防盗链），改写为调用方同源代理转发
+        if (t.startsWith('#EXT-X-KEY') || t.startsWith('#EXT-X-MAP')) {
+            return t.replace(/URI="([^"]+)"/g, (m0, u0) => {
+                let keyUrl = u0;
+                try { keyUrl = new URL(u0, m3u8Base).href; } catch (e) {}
+                return 'URI="' + origin + '/?u=' + encodeURIComponent(keyUrl) + '&ref=' + encodeURIComponent(m3u8Base) + '"';
+            });
+        }
         if (!t || t.startsWith('#') || t.startsWith('http')) return line;
         try { return new URL(t, m3u8Base).href; } catch (e) { return line; }
     }).join('\n');
@@ -317,17 +325,32 @@ const CORS = {
 async function proxy(req) {// 代理请求
     if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
     // searchParams.get() 已自动解码一次；再 decodeURIComponent 会把 URL 中的 %xx 二次解码导致地址损坏
-    const t = new URL(req.url).searchParams.get('u');
+    const sp = new URL(req.url).searchParams;
+    const t = sp.get('u');
     if (!t) return new Response('Missing u', { status: 400, headers: CORS });
 
+    // ref：附带源站地址时转发其 Referer/Origin，绕过 AES 密钥服务器的防盗链校验
+    const ref = sp.get('ref');
+    const headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': '*/*'
+    };
+    if (ref) {
+        try {
+            const rb = new URL(ref);
+            headers['Referer'] = rb.href;
+            headers['Origin'] = rb.origin;
+        } catch (e) {}
+    }
+
     try {
-        const r = await fetch(t, {
-            headers: { 'User-Agent': 'Mozilla/5.0' }
-        });
-        return new Response(await r.text(), {
+        const r = await fetch(t, { headers: headers, redirect: 'follow' });
+        // 二进制安全转发：AES 密钥（16 字节）/ fMP4 初始化段是二进制，用 text 会损坏；JSON 同样兼容
+        const buf = await r.arrayBuffer();
+        return new Response(buf, {
             status: r.status,
             headers: {
-                'Content-Type': r.headers.get('Content-Type') || 'application/json; charset=utf-8',
+                'Content-Type': r.headers.get('Content-Type') || 'application/octet-stream',
                 ...CORS
             }
         });
@@ -2242,6 +2265,11 @@ function app() {// 应用函数
             this.currentUrlType = 'unknown';
             return 'unknown';
         },
+        toM3u8ProxyUrl(u) {// m3u8 走服务端代理改写：分片绝对化 + AES 密钥/初始化段代理转发，解决跨域密钥被 CORS/防盗链拒绝
+            if (this.directMode) return u; // 扩展直连无代理服务，保持原地址
+            const base = String(this.cfg.apiProxy || '').trim().replace(/\\/+$/, '');
+            return (base || '') + '/?m3u8=' + encodeURIComponent(u) + '&skip=0';
+        },
         rebuildM3u8Url() {// 重建构建m3u8播放地址
             const eps = this.currentEps();
             if (!eps[this.playEp]) return;
@@ -2291,6 +2319,7 @@ function app() {// 应用函数
         },
         renderPlayerWithUrl(url) {// 渲染播放器
             this._playToken++; // 作废仍在等待中的异步嗅探结果
+            if (url && url.includes('.m3u8')) url = this.toM3u8ProxyUrl(url);
             const box = document.getElementById('playerBox');
             this.destroyPlayers();
             box.innerHTML = '<div class="sm:absolute inset-0 flex items-center justify-center"><div class="w-full h-full" id="playerMount"></div></div>';
@@ -2391,7 +2420,8 @@ function app() {// 应用函数
                 this.sniffedUrlType = '';
             }
             if (token !== this._playToken || !this.showPlayer) return;
-            const url = playUrl;
+            let url = playUrl;
+            if (url && url.includes('.m3u8')) url = this.toM3u8ProxyUrl(url);
             const box = document.getElementById('playerBox');
             this.destroyPlayers();
             box.innerHTML = '<div class="sm:absolute inset-0 flex items-center justify-center"><div class="w-full h-full" id="playerMount"></div></div>';
@@ -2756,7 +2786,7 @@ export default {
             // 逐条日志按需开启：请求参数 debug=1 或环境变量 DEBUG_MEDIA=1
             const debug = MEDIA_DEBUG || url.searchParams.has('debug') || !!(env && env.DEBUG_MEDIA);
             try {
-                let text = await handleM3u8Proxy(m3u8Url, skip, debug);
+                let text = await handleM3u8Proxy(m3u8Url, skip, debug, url.origin);
                 return new Response(text, {
                     headers: {
                         'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
