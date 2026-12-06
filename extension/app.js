@@ -49,6 +49,8 @@ function app() {// 应用函数
         epSortAsc: true,
         playerHover: false,
         showPlayerSidebar: true,
+        showCloseBtn: true,        // 浮动关闭按钮显隐：鼠标/触摸活动时显示，静止后自动隐藏
+        _closeHideTimer: null,
         loading: false,
         _art: null,
         _hls: null,
@@ -338,6 +340,11 @@ function app() {// 应用函数
         togglePlayerSidebar() {
             this.showPlayerSidebar = !this.showPlayerSidebar;
             this.playerHover = false;
+        },
+        touchPlayerUI() {// 播放器鼠标/触摸活动：显示浮动关闭按钮，静止 3 秒后自动隐藏
+            this.showCloseBtn = true;
+            if (this._closeHideTimer) clearTimeout(this._closeHideTimer);
+            this._closeHideTimer = setTimeout(() => { this.showCloseBtn = false; }, 3000);
         },
         selectPlaySource(i) {
             this.playSrc = i;
@@ -1165,6 +1172,7 @@ function app() {// 应用函数
             }
             this.playSpeed = this.cfg.rememberSpeed ? (localStorage.getItem('cms_spd') || '1') : '1';
             this.showPlayer = true;
+            this.touchPlayerUI(); // 打开时显示关闭按钮，静止后自动隐藏
             this.$nextTick(() => this.renderPlayer())
         },
         isWebPlayerUrl(url) {// 检查是否为网页播放地址
@@ -1267,7 +1275,14 @@ function app() {// 应用函数
             }
             v.playbackRate = parseFloat(this.playSpeed) || 1;
             const h = this.his.find(x => String(x.vod_id) === String(this.currentItem.vod_id));
-            const doSeek = (target) => { try { if (target > 0 && target < v.duration - 5) v.currentTime = target; } catch (e) {} };
+            const doSeek = (target) => {
+                try {
+                    if (!(target > 0)) return;
+                    // duration 为 Infinity/NaN（直播窗口流、元数据未就绪）时盲 seek 会请求已滚出的分片，导致 .ts 加载错误无法播放
+                    if (!isFinite(v.duration) || v.duration <= 0) return;
+                    if (target < v.duration - 5) v.currentTime = target;
+                } catch (e) {}
+            };
             if (h && h.last_source_index === this.playSrc && h.last_episode_index === this.playEp && h.last_time) {
                 v.addEventListener('loadedmetadata', () => doSeek(h.last_time), { once: true });
             }
@@ -1330,7 +1345,8 @@ function app() {// 应用函数
                     if (!introSkipped && this._skip.skipIntro && this._skip.introTime > 0) {
                         introSkipped = true;
                         const dur = this._art.video.duration;
-                        if (this._skip.introTime < dur - 5) this._art.video.currentTime = this._skip.introTime;
+                        // 直播窗口流 duration 无效时跳过 seek，避免请求已滚出的分片
+                        if (isFinite(dur) && dur > 0 && this._skip.introTime < dur - 5) this._art.video.currentTime = this._skip.introTime;
                     }
                 } catch (e) {}
             });
@@ -1420,7 +1436,25 @@ function app() {// 应用函数
                 warn: throttled('warn'),
                 error: throttled('error')
             };
-            return new Hls({ debug: false, logger: logger, enableWorker: true });
+            const hls = new Hls({ debug: false, logger: logger, enableWorker: true });
+            // 跳过片头 seek 等场景可能触发 fatal 错误（媒体缓冲异常 / 分片已滚出播放列表），
+            // 不处理会直接卡死无法播放：按错误类型自动恢复
+            hls.on(Hls.Events.ERROR, function (evt, data) {
+                if (!data || !data.fatal) return;
+                try {
+                    if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                        hls.recoverMediaError();
+                    } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                        // 清单本身加载失败说明地址失效，恢复无意义；分片级失败重启加载
+                        var details = data.details || '';
+                        if (details.indexOf('MANIFEST_') === 0) { hls.destroy(); return; }
+                        hls.startLoad();
+                    } else {
+                        hls.destroy();
+                    }
+                } catch (e) { try { hls.destroy(); } catch (e2) {} }
+            });
+            return hls;
         },
         destroyHls() {// 销毁 Hls 实例并断开媒体，彻底停止分片请求
             if (!this._hls) return;
@@ -1462,6 +1496,8 @@ function app() {// 应用函数
         closePlayer() {// 关闭播放器
             this._playToken++; // 作废尚未完成的渲染 / 嗅探
             this.showPlayer = false;
+            this.showCloseBtn = true;
+            if (this._closeHideTimer) { clearTimeout(this._closeHideTimer); this._closeHideTimer = null; }
             this.destroyPlayers();
             this.sniffedUrl = null;
             this.sniffedUrlType = '';
