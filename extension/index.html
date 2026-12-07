@@ -25,12 +25,12 @@
       --sb-thumb:#374151;
       --sb-thumb-hover:#4b5563;
     }
-    *{scrollbar-width:thin;scrollbar-color:var(--sb-thumb) var(--sb-track)}
-    *::-webkit-scrollbar{width:8px;height:8px}
-    *::-webkit-scrollbar-track{background:var(--sb-track)}
-    *::-webkit-scrollbar-thumb{background:var(--sb-thumb);border:2px solid var(--sb-track);border-radius:9999px}
-    *::-webkit-scrollbar-thumb:hover{background:var(--sb-thumb-hover)}
-    *::-webkit-scrollbar-corner{background:var(--sb-track)}
+    /* 滚动条：原生条隐藏（不占用布局宽度），改用悬浮指示条，指针移到可滚动区域时淡入 */
+    *{scrollbar-width:none;-ms-overflow-style:none}
+    *::-webkit-scrollbar{width:0;height:0;background:transparent}
+    #ovBar{position:fixed;right:2px;top:0;width:8px;height:40px;border-radius:9999px;background:var(--sb-thumb);opacity:0;pointer-events:none;transition:opacity .16s ease,background .16s ease;z-index:9999;will-change:top,height,opacity}
+    #ovBar.on{opacity:.9;pointer-events:auto}
+    #ovBar.on:hover{background:var(--sb-thumb-hover)}
     .scrollbar-hide{-ms-overflow-style:none;scrollbar-width:none}
     .scrollbar-hide::-webkit-scrollbar{display:none}
     .card-hover{transition:all .25s cubic-bezier(.4,0,.2,1)}

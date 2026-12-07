@@ -296,6 +296,12 @@ _observer: null        // IntersectionObserver 实例
 - 网格布局（默认）为 `repeat(auto-fill, minmax(224px|280px, 1fr))`，间距 `1rem`；≤640px 固定两列。
 - 卡片墙（`cardWall`）由 `renderWall()` 绝对定位：`gap=16` 与网格一致，列数按 `floor((容器宽+gap)/(最小列宽+gap))` 计算（窄屏固定两列），列宽为 `(容器宽-gap*(列数-1))/列数`，因此两种布局列数、卡片宽度、间距与左右留白完全相同，右侧不再多出半个 gap。
 
+### 滚动条
+
+- 原生滚动条全部隐藏（`::-webkit-scrollbar{width:0}` + `scrollbar-width:none`），不再占用 8px 布局宽度，宽屏下左右留白严格对称。
+- 由 `#ovBar` 浮层指示条替代：`position:fixed`，不参与布局；指针移入可滚动区域（文档或 `overflow-y-auto` 容器）时淡入，移出窗口时淡出，触屏滑动时短暂显示。
+- 指示条可拖拽滚动，位于窗口/容器右边缘内侧 2px；弹层打开时 body 为 `overflow-hidden`，此时不再回退显示页面滚动条。
+
 ### 电脑端 (≥sm)
 
 ```

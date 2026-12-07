@@ -1616,3 +1616,136 @@ function app() {// 应用函数
 document.addEventListener('alpine:init', function () {
     if (window.Alpine && window.Alpine.data) window.Alpine.data('app', app);
 });
+// 悬浮滚动条：原生滚动条已隐藏，指针移到可滚动区域时显示指示条（fixed 浮层，不占布局宽度），可拖拽
+(function () {
+    var bar = document.createElement('div');
+    bar.id = 'ovBar';
+    document.body.appendChild(bar);
+    var cur = null;        // 当前滚动目标（元素或文档）
+    var geo = null;        // 目标几何缓存，避免每帧读取布局
+    var measuredAt = 0;
+    var raf = 0;
+    var lastEl = null;
+    var touchTimer = 0;
+
+    function docEl() {
+        return document.scrollingElement || document.documentElement;
+    }
+    function isDoc(el) {
+        return el === docEl() || el === document.documentElement || el === document.body;
+    }
+    function scrollable(el) {
+        if (!el || el.nodeType !== 1 || el === bar) return null;
+        var oy = window.getComputedStyle(el).overflowY;
+        if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay') return null;
+        return el.scrollHeight - el.clientHeight >= 2 ? el : null;
+    }
+    function pick(el) {// 从指针下的元素向上找最近的可滚动容器，找不到则用文档滚动
+        var node = el;
+        while (node && node !== document.body && node !== document.documentElement) {
+            var s = scrollable(node);
+            if (s) return s;
+            node = node.parentElement;
+        }
+        var d = docEl();
+        // 弹层打开时 body 被锁成 overflow-hidden，此时文档滚动无效，不再回退到页面滚动条
+        if (!d || (document.body && window.getComputedStyle(document.body).overflowY === 'hidden')) return null;
+        return d.scrollHeight - d.clientHeight > 2 ? d : null;
+    }
+    function measure(el) {
+        var doc = isDoc(el);
+        var rect = doc ? { top: 0, right: window.innerWidth } : el.getBoundingClientRect();
+        geo = {
+            doc: doc,
+            top: doc ? 0 : rect.top,
+            right: doc ? 0 : window.innerWidth - rect.right,
+            viewH: doc ? window.innerHeight : el.clientHeight,
+            scrollH: el.scrollHeight
+        };
+        geo.max = Math.max(0, geo.scrollH - geo.viewH);
+        measuredAt = Date.now();
+    }
+    function scrollTopOf() {
+        return geo && geo.doc ? (window.pageYOffset || docEl().scrollTop || 0) : (cur ? cur.scrollTop : 0);
+    }
+    function paint() {
+        if (!cur) { hide(); return; }
+        if (!geo || Date.now() - measuredAt > 400) measure(cur);
+        var vh = geo.viewH;
+        if (vh < 24 || geo.max <= 0) { hide(); return; }
+        var th = Math.round(vh * vh / geo.scrollH);
+        if (th < 28) th = 28;
+        if (th > vh) th = vh;
+        var ratio = Math.min(1, Math.max(0, scrollTopOf() / geo.max));
+        var top = geo.top + (vh - th) * ratio;
+        var limit = window.innerHeight - th - 2;
+        if (top > limit) top = limit;
+        if (top < 2) top = 2;
+        bar.style.top = Math.round(top) + 'px';
+        bar.style.height = th + 'px';
+        bar.style.right = Math.round(geo.right + 2) + 'px';
+        bar.classList.add('on');
+    }
+    function hide() {
+        bar.classList.remove('on');
+        cur = null;
+        geo = null;
+    }
+    function run() {
+        raf = 0;
+        if (lastEl === bar) return;
+        var el = pick(lastEl);
+        if (el !== cur) { cur = el; geo = null; }
+        if (cur) paint(); else hide();
+    }
+    function schedule() {
+        if (!raf) raf = requestAnimationFrame(run);
+    }
+    document.addEventListener('mousemove', function (e) {
+        if (e.target === bar) return;
+        lastEl = e.target;
+        schedule();
+    }, { passive: true });
+    document.addEventListener('scroll', function () {
+        if (cur && !bar.matches(':hover')) paint();
+    }, true);
+    window.addEventListener('resize', function () {
+        geo = null;
+        if (cur) paint();
+    });
+    document.addEventListener('mouseleave', hide);
+    // 触屏：滑动时短暂显示，停手后淡出
+    document.addEventListener('touchmove', function (e) {
+        var t = e.target;
+        if (t && t.nodeType === 1) {
+            lastEl = t;
+            var el = pick(t);
+            if (el) {
+                if (el !== cur) { cur = el; geo = null; }
+                paint();
+            }
+        }
+        clearTimeout(touchTimer);
+        touchTimer = setTimeout(function () {
+            if (!bar.matches(':hover')) hide();
+        }, 900);
+    }, { passive: true });
+    // 拖拽指示条直接滚动
+    var drag = null;
+    bar.addEventListener('pointerdown', function (e) {
+        if (!cur || !geo || geo.max <= 0) return;
+        e.preventDefault();
+        try { bar.setPointerCapture(e.pointerId); } catch (err) {}
+        drag = { y: e.clientY, top: scrollTopOf(), track: Math.max(1, geo.viewH - bar.offsetHeight) };
+    });
+    bar.addEventListener('pointermove', function (e) {
+        if (!drag || !geo) return;
+        var next = drag.top + (e.clientY - drag.y) * (geo.max / drag.track);
+        next = Math.min(geo.max, Math.max(0, next));
+        if (geo.doc) window.scrollTo(0, next);
+        else if (cur) cur.scrollTop = next;
+        paint();
+    });
+    bar.addEventListener('pointerup', function () { drag = null; });
+    bar.addEventListener('pointercancel', function () { drag = null; });
+})();
