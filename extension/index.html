@@ -53,7 +53,7 @@
 <body class="bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 min-h-screen" x-data="app" x-init="init()" :class="bodyOverlayClass()">
 
 <header class="sticky top-0 z-40 bg-white/80 dark:bg-gray-900/80 backdrop-blur-xl border-b border-gray-200 dark:border-gray-800">
-  <div class="w-full px-4 sm:px-6 py-3">
+  <div class="w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-3">
     <div class="flex flex-wrap items-center gap-3">
       <!-- 左上角：API 源名称；小屏幕额外提供搜索图标 -->
       <div class="flex flex-1 items-center gap-2 justify-between">
@@ -142,7 +142,7 @@
     </div>
   </div>
   <div id="typeNavContainer" class="border-t border-gray-200 dark:border-gray-800 bg-white/90 dark:bg-gray-900/90 backdrop-blur" x-show="classes.length" x-transition>
-    <div class="w-full px-4 sm:px-6">
+    <div class="w-full max-w-[1600px] mx-auto px-4 sm:px-6">
       <div class="flex items-center py-2">
         <ul class="flex items-center flex-nowrap overflow-hidden flex-1 gap-1">
           <li>
@@ -169,7 +169,7 @@
   </div>
 </header>
 
-<main class="w-full px-4 sm:px-6 py-6">
+<main class="w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-6">
   <div x-show="apiError" x-transition class="mb-4 flex items-start gap-3 p-4 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300">
     <svg class="w-5 h-5 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
     <div class="flex-1 min-w-0">
@@ -791,10 +791,10 @@
         <div class="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-2">
           <label class="flex items-center justify-between text-sm cursor-pointer">
             <span>进度跳过(片头)</span>
-            <input type="checkbox" x-model="cfg.skipIntro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+            <input type="checkbox" x-model="cfg.skipIntro" @change="saveSkipCfg()" class="w-4 h-4 rounded text-primary-600">
           </label>
           <div x-show="cfg.skipIntro" class="flex items-center gap-2 pl-4">
-            <input type="number" min="0" x-model.number="cfg.introTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
+            <input type="number" min="0" x-model.number="cfg.introTime" @change="saveSkipCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
             <span class="text-xs text-gray-500">秒</span>
             <button @click="setIntroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
           </div>
@@ -802,10 +802,10 @@
         <div class="space-y-2">
           <label class="flex items-center justify-between text-sm cursor-pointer">
             <span>进度跳过(片尾)</span>
-            <input type="checkbox" x-model="cfg.skipOutro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+            <input type="checkbox" x-model="cfg.skipOutro" @change="saveSkipCfg()" class="w-4 h-4 rounded text-primary-600">
           </label>
           <div x-show="cfg.skipOutro" class="flex items-center gap-2 pl-4">
-            <input type="number" min="0" x-model.number="cfg.outroTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
+            <input type="number" min="0" x-model.number="cfg.outroTime" @change="saveSkipCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
             <span class="text-xs text-gray-500">秒</span>
             <button @click="setOutroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
           </div>

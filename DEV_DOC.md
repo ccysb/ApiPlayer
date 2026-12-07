@@ -105,6 +105,25 @@ interface Episode {
 }
 ```
 
+### API 源 (Source)
+
+```typescript
+interface Source {
+  id: string;               // 源唯一 ID
+  name: string;             // 源名称
+  url: string;              // 苹果CMS API 地址（到 /api.php/provide/vod/ 这一层）
+  enabled: boolean;         // 是否为当前启用源（全局仅一个为 true）
+  skipIntro?: boolean;      // 本源跳过片头
+  introTime?: number;       // 片头时长（秒），从 0 直接起播到该位置
+  skipOutro?: boolean;      // 本源跳过片尾
+  outroTime?: number;       // 片尾倒计时（秒）
+  blacklist?: string;       // 分类黑名单（type_id 逗号分隔）
+  cardTags?: object;        // 本源卡片角标字段映射
+}
+```
+
+**跳过设置的单一数据源**：播放器设置面板里的「跳过片头/片尾」开关与秒数，改动后会经 `saveSkipCfg()` 写回当前启用源的 `skipIntro/introTime/skipOutro/outroTime`（同时写全局 `cfg` 兜底）；切换源时由 `applySkipFromSource()` 把该源的配置读回 `cfg`，保证面板显示与实际生效值一致。源未定义这些字段（旧数据）时才回退全局 `cfg`。
+
 ### 配置项 (Config)
 
 ```typescript
@@ -235,7 +254,10 @@ _observer: null        // IntersectionObserver 实例
 | `editSource(i)`      | 编辑 API 源 |
 | `saveSource()`       | 保存 API 源 |
 | `deleteSource(i)`    | 删除 API 源 |
-| `setActiveSource(i)` | 激活 API 源 |
+| `setActiveSource(i)` | 激活 API 源；已是当前源时直接返回，不刷新、不重复加载 |
+| `applySkipFromSource()` | 读取当前源的跳过片头/片尾配置到 `cfg` |
+| `syncSkipToSource()` | 把播放器里的跳过设置写回当前源 |
+| `saveSkipCfg()` | 保存跳过设置：写全局 `cfg` 并同步到当前源 |
 | `exportSources()`    | 导出源列表    |
 | `importSources(e)`   | 导入源列表    |
 
@@ -268,6 +290,12 @@ _observer: null        // IntersectionObserver 实例
 
 ## 自适应布局
 
+### 主视图容器与卡片
+
+- 顶栏、分类导航、主内容三段共用 `max-w-[1600px] mx-auto` + 左右对称内边距（`px-4 sm:px-6`），宽屏下整块居中、左右留白相等。
+- 网格布局（默认）为 `repeat(auto-fill, minmax(224px|280px, 1fr))`，间距 `1rem`；≤640px 固定两列。
+- 卡片墙（`cardWall`）由 `renderWall()` 绝对定位：`gap=16` 与网格一致，列数按 `floor((容器宽+gap)/(最小列宽+gap))` 计算（窄屏固定两列），列宽为 `(容器宽-gap*(列数-1))/列数`，因此两种布局列数、卡片宽度、间距与左右留白完全相同，右侧不再多出半个 gap。
+
 ### 电脑端 (≥sm)
 
 ```
@@ -289,7 +317,7 @@ _observer: null        // IntersectionObserver 实例
 │                                   ├─────────────────────┤
 │                                   │ 播放器设置面板       │
 │                                   │ (进度跳过/自动连播   │
-│                                   │  m3u8过滤/智能去广)  │
+│                                   │  进度跳过/自动连播)  │
 └───────────────────────────────────┴─────────────────────┘
 ```
 

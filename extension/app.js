@@ -83,6 +83,7 @@ function app() {// 应用函数
             this.cfg.autoLoadMore = this.cfg.loadMode === 'waterfall';
             this.applyTheme();
             this.normalizeSourceEnabled();
+            this.applySkipFromSource(); // 启动时以当前源的跳过配置为准，保证设置面板显示与源一致
             const willSync = !!(this.gistCfg.autoSync && this.gistCfg.gistId && this.gistCfg.token);
             if (this.sources.length) {
                 const src = this.getActiveSource();
@@ -153,7 +154,7 @@ function app() {// 应用函数
         },
         renderWall(wrap, minColWidth) {
             if (!wrap) return;
-            const gap = 12;
+            const gap = 16; // 与 CSS 网格 gap:1rem 保持一致，避免两种布局间距不同
             const containerWidth = wrap.clientWidth || (wrap.parentElement ? wrap.parentElement.clientWidth : 0);
             if (containerWidth <= 0) {
                 if (this._wallRetry < 10) {
@@ -164,8 +165,11 @@ function app() {// 应用函数
                 return;
             }
             this._wallRetry = 0;
-            const colCount = Math.max(1, Math.floor(containerWidth / minColWidth));
-            const colItemWidth = containerWidth / colCount - gap;
+            // 列数算法与 CSS grid 的 repeat(auto-fill, minmax(minColWidth,1fr)) 对齐，切换卡片墙时列数不变
+            let colCount = Math.max(1, Math.floor((containerWidth + gap) / (minColWidth + gap)));
+            if (typeof window !== 'undefined' && window.innerWidth <= 640) colCount = 2; // 窄屏与网格的固定两列保持一致
+            // 把剩余宽度平均分摊到各列，左右留白严格对称（不再在右侧多留一个 gap）
+            const colItemWidth = (containerWidth - gap * (colCount - 1)) / colCount;
             const nodes = Array.from(wrap.children).filter(n => n.classList && n.classList.contains('ts-wf-item'));
             nodes.forEach(item => {
                 item.style.width = colItemWidth + 'px';
@@ -357,11 +361,11 @@ function app() {// 应用函数
         },
         setIntroTimeFromPlayer() {
             this.cfg.introTime = this.getPlayerTime();
-            this.saveCfg();
+            this.saveSkipCfg();
         },
         setOutroTimeFromPlayer() {
             this.cfg.outroTime = this.getRemainingTime();
-            this.saveCfg();
+            this.saveSkipCfg();
         },
         hideSearchHistLater() {
             const self = this;
@@ -440,7 +444,9 @@ function app() {// 应用函数
             }));
             this.saveSources()
         },
-        setActiveSource(i) {// 设置当前启用的源
+        setActiveSource(i) {// 设置当前启用的源；已是当前源则不做任何事（不刷新、不重复加载）
+            const cur = this.sources.findIndex(s => s.enabled);
+            if (cur === i) return;
             this.sources = this.sources.map((s, idx) => ({
                 ...s,
                 enabled: idx === i
@@ -448,11 +454,40 @@ function app() {// 应用函数
             this.saveSources();
             const src = this.getActiveSource();
             if (src && src.name) document.title = src.name;
+            this.applySkipFromSource(); // 切换源后读取该源的跳过片头片尾配置，保持设置面板显示一致
             this.page = 1;
             this.currentType = '0';
             this.searchWd = '';
             this.mobileSearchOpen = false;
             this.loadClasses().then(() => this.loadData());
+        },
+        applySkipFromSource() {// 把当前激活源的跳过配置读入 cfg（源未定义相关字段时保留全局设置）
+            const src = this.getActiveSource();
+            if (!src) return;
+            const defined = ['skipIntro', 'skipOutro', 'introTime', 'outroTime'].some(k => Object.prototype.hasOwnProperty.call(src, k));
+            if (!defined) return;
+            this.cfg.skipIntro = !!src.skipIntro;
+            this.cfg.introTime = Number(src.introTime) || 0;
+            this.cfg.skipOutro = !!src.skipOutro;
+            this.cfg.outroTime = Number(src.outroTime) || 0;
+            this.saveCfg();
+        },
+        syncSkipToSource() {// 把播放器设置里的跳过开关写回当前激活源（顺带同步正在编辑的同源副本，避免保存时覆盖）
+            const idx = this.sources.findIndex(s => s.enabled);
+            if (idx === -1) return;
+            const skip = {
+                skipIntro: !!this.cfg.skipIntro,
+                introTime: Number(this.cfg.introTime) || 0,
+                skipOutro: !!this.cfg.skipOutro,
+                outroTime: Number(this.cfg.outroTime) || 0
+            };
+            this.sources[idx] = Object.assign({}, this.sources[idx], skip);
+            this.saveSources();
+            if (this.editingIdx === idx) this.editingSource = Object.assign({}, this.editingSource, skip);
+        },
+        saveSkipCfg() {// 播放器设置里改动跳过项：写全局配置并同步到当前源
+            this.saveCfg();
+            this.syncSkipToSource();
         },
         getActiveSource() {// 获取当前启用的源
             return this.sources.find(s => s.enabled)
@@ -809,6 +844,7 @@ function app() {// 应用函数
             }
             this.normalizeSourceEnabled();
             this.saveSources();
+            this.applySkipFromSource(); // 保存的源就是当前源时，把它的跳过配置回读到全局，保持显示一致
             this.showSourceEdit = false;
             this.page = 1;
             this.loadClasses().then(() => this.loadData());
@@ -875,6 +911,7 @@ function app() {// 应用函数
                 this.sources = d.cms_src.map(s => ({ id: s.id || Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: s.name || '未命名源', url: s.url || '', enabled: false, ...s })).filter(s => s.url);
                 this.normalizeSourceEnabled();
                 this.saveSources();
+                this.applySkipFromSource();
                 const src = this.getActiveSource();
                 if (typeof document !== 'undefined' && src && src.name) document.title = src.name;
             }
@@ -1183,9 +1220,9 @@ function app() {// 应用函数
         currentEps() {// 获取当前剧集列表
             return this.playGroups[this.playSrc] ? this.playGroups[this.playSrc].ep : [];
         },
-        getActiveSkipSettings() {// 取当前激活源的跳过设置，覆盖全局 cfg（用于本次播放）
+        getActiveSkipSettings() {// 取当前激活源的跳过设置（源已定义即以源为准，未定义才回退全局 cfg）
             const src = this.getActiveSource();
-            if (src && (src.skipIntro || src.skipOutro)) {
+            if (src && ['skipIntro', 'skipOutro', 'introTime', 'outroTime'].some(k => Object.prototype.hasOwnProperty.call(src, k))) {
                 return {
                     skipIntro: !!src.skipIntro,
                     introTime: Number(src.introTime) || 0,
