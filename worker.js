@@ -71,7 +71,7 @@ function extractVideoFromJson(data) {
     return null;
 }
 
-async function handleM3u8Proxy(rawUrl, skip = 1, debug = false, origin = '') {
+async function handleM3u8Proxy(rawUrl, skip = 0, debug = false, origin = '', px = false, auto = false) {
     let target = decodeURIComponent(rawUrl);
     if (!target.startsWith('http')) target = 'https:' + target;
     const base = target.substring(0, target.lastIndexOf('/') + 1);
@@ -146,20 +146,37 @@ async function handleM3u8Proxy(rawUrl, skip = 1, debug = false, origin = '') {
                 return 'URI="' + origin + '/?u=' + encodeURIComponent(keyUrl) + '&ref=' + encodeURIComponent(m3u8Base) + '"';
             });
         }
-        if (!t || t.startsWith('#') || t.startsWith('http')) return line;
-        try { return new URL(t, m3u8Base).href; } catch (e) { return line; }
+        if (!t || t.startsWith('#')) return line;
+        // 分片：先绝对化；px=1 时改写为同源代理——分片 CDN 不带 CORS 头时浏览器 XHR 无法加载
+        // （原生播放器无 CORS 限制所以能播），ref 同样转发 m3u8 地址过分片防盗链
+        let abs = t;
+        if (!t.startsWith('http')) {
+            try { abs = new URL(t, m3u8Base).href; } catch (e) { return line; }
+        }
+        if (px) return '/?u=' + encodeURIComponent(abs) + '&ref=' + encodeURIComponent(m3u8Base);
+        return abs;
     }).join('\n');
 
-    if (skip > 0) {
+    // auto=1：先按 DISCONTINUITY 区块自动识别片头广告，与手动 skip 叠加（先跳广告、再由播放器做片头定位）
+    let totalSkip = skip;
+    if (auto) {
+        const autoSegs = detectLeadingAdSegs(text);
+        if (autoSegs > 0) {
+            stats.autoSkipped = autoSegs;
+            totalSkip += autoSegs;
+        }
+    }
+
+    if (totalSkip > 0) {
         // 旧实现是硬删分片 URL 行（保留 EXTINF 悬空标签），会破坏加密流的序列号/KEY 结构导致无法播放；
         // 现统一走 stripLeadingSegments：成对删除 + 修正 MEDIA-SEQUENCE
         const before = text.split('\n').filter(line => {
             const t = line.trim();
             return t && !t.startsWith('#') && (t.includes('.ts') || t.includes('.m4s'));
         }).length;
-        text = stripLeadingSegments(text, skip);
+        text = stripLeadingSegments(text, totalSkip);
         stats.segments = before;
-        stats.skipped = Math.min(skip, before);
+        stats.skipped = Math.min(totalSkip, before);
     } else {
         // skip=0 时同样统计分片数，保证汇总信息准确（不额外输出日志）
         stats.segments = text.split('\n').filter(line => {
@@ -1144,6 +1161,15 @@ const HTML = `<!DOCTYPE html>
           <input type="number" min="0" x-model.number="cfg.adSkipSegs" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
           <span class="text-xs text-gray-500">片头广告分片（浏览器侧跳过，0=不跳）</span>
         </div>
+        <label class="flex items-center justify-between text-sm cursor-pointer">
+          <span>自动识别片头广告</span>
+          <input type="checkbox" x-model="cfg.autoAdSkip" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+        </label>
+        <label class="flex items-center justify-between text-sm cursor-pointer">
+          <span>分片走代理（修复无法播放）</span>
+          <input type="checkbox" x-model="cfg.proxySegs" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+        </label>
+        <p class="text-xs text-gray-400 pl-4 -mt-1">部分源分片不带跨域许可，浏览器直连会加载失败；其他播放器能播而本页不能时开启此项</p>
       </div>
       <div class="space-y-2">
         <label class="flex items-center justify-between text-sm cursor-pointer">
@@ -1183,7 +1209,7 @@ function app() {// 应用函数
         placeholderImg: 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==',
         sources: JSON.parse(localStorage.getItem('cms_src') || '[]'),
         cfg: JSON.parse(localStorage.getItem('cms_cfg') ||
-            '{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"listLayout":"poster","cardWall":false,"cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}'
+            '{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"autoAdSkip":true,"proxySegs":true,"listLayout":"poster","cardWall":false,"cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}'
         ),
         currentUrlType: 'unknown',
         sniffedUrl: null,
@@ -1254,7 +1280,7 @@ function app() {// 应用函数
             // 浏览器扩展没有同源服务端，改用直连模式（扩展 host_permissions 允许跨域请求）
             this.directMode = this.isExtensionContext();
             // 合并默认 cfg，兼容旧版本 localStorage 缺失字段
-            const def = JSON.parse('{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"listLayout":"poster","cardWall":false,"apiProxy":"","cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}');
+            const def = JSON.parse('{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"autoAdSkip":true,"proxySegs":true,"listLayout":"poster","cardWall":false,"apiProxy":"","cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}');
             this.cfg = Object.assign({}, def, this.cfg);
             this.cfg.cardTags = Object.assign({}, def.cardTags, this.cfg.cardTags || {});
             // 旧版本配置迁移：无限滚动开关是分页模式的唯一来源，cardWall 默认关闭
@@ -2266,7 +2292,12 @@ function app() {// 应用函数
         toM3u8ProxyUrl(u) {// m3u8 走服务端代理改写：分片绝对化 + AES 密钥/初始化段代理转发，解决跨域密钥被 CORS/防盗链拒绝
             if (this.directMode) return u; // 扩展直连无代理服务，保持原地址
             const base = String(this.cfg.apiProxy || '').trim().replace(/\\/+$/, '');
-            return (base || '') + '/?m3u8=' + encodeURIComponent(u) + '&skip=0';
+            let q = '/?m3u8=' + encodeURIComponent(u) + '&skip=0';
+            // px=1：分片也走同源代理，修复分片 CDN 不带 CORS 头导致浏览器无法加载（原生播放器无此限制）
+            if (this.cfg.proxySegs !== false) q += '&px=1';
+            // auto=1：服务端按 DISCONTINUITY 区块自动识别片头广告并删除
+            if (this.cfg.autoAdSkip !== false) q += '&auto=1';
+            return (base || '') + q;
         },
         rebuildM3u8Url() {// 重建构建m3u8播放地址
             const eps = this.currentEps();
@@ -2464,7 +2495,7 @@ function app() {// 应用函数
                 let startPos = -1;
                 if (hasHis) startPos = h.last_time;
                 else if (wantIntro) startPos = this._skip.introTime;
-                this._hls = this.createHls(startPos, this._skip.adSkipSegs);
+                this._hls = this.createHls(startPos, this._skip.adSkipSegs, this.cfg.autoAdSkip !== false);
                 this._hls.loadSource(url);
                 this._hls.attachMedia(v);
             } else {
@@ -2532,7 +2563,7 @@ function app() {// 应用函数
                             let startPos = -1;
                             if (h && h.last_source_index === this.playSrc && h.last_episode_index === this.playEp && h.last_time > 0) startPos = h.last_time;
                             else if (this._skip.skipIntro && this._skip.introTime > 0) startPos = this._skip.introTime;
-                            this._hls = this.createHls(startPos, this._skip.adSkipSegs);
+                            this._hls = this.createHls(startPos, this._skip.adSkipSegs, this.cfg.autoAdSkip !== false);
                             this._hls.loadSource(m3u8Url);
                             this._hls.attachMedia(video);
                         } else {
@@ -2620,7 +2651,7 @@ function app() {// 应用函数
             }
             document.body.removeChild(ta);
         },
-        createHls(startPos, skipSegs) {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
+        createHls(startPos, skipSegs, autoAd) {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
             // hls.js 默认 debug:false，但显式声明并在 logger 层拦截，防止版本默认值变化或误开导致刷屏。
             // log/info（含逐分片加载信息）默认静默；warn/error 保留，但做节流避免错误风暴刷屏。
             const self = this;
@@ -2644,7 +2675,8 @@ function app() {// 应用函数
             // 且直接从目标分片开始加载，避免起播后 seek 跨加密切换区产生竞态
             if (startPos > 0) cfg.startPosition = startPos;
             // 片头广告分片跳过：浏览器侧 manifest loader 成对删除分片（服务端 skip=N 硬删会破坏加密流结构）
-            if (skipSegs > 0 && typeof stripLeadingSegments === 'function') {
+            // autoAd：先按 DISCONTINUITY 区块自动识别片头广告，再叠加手动 adSkipSegs（先跳广告、后做片头定位）
+            if ((skipSegs > 0 || autoAd) && typeof stripLeadingSegments === 'function') {
                 const BaseLoader = Hls.DefaultConfig.loader;
                 cfg.loader = class SkipAdsLoader extends BaseLoader {
                     load(context, config, callbacks) {
@@ -2652,7 +2684,9 @@ function app() {// 应用函数
                         callbacks.onSuccess = function (response, stats, ctx, networkDetails) {
                             try {
                                 if (typeof response.data === 'string' && response.data.indexOf('#EXTINF') >= 0) {
-                                    response.data = stripLeadingSegments(response.data, skipSegs);
+                                    let segs = skipSegs > 0 ? skipSegs : 0;
+                                    if (autoAd && typeof detectLeadingAdSegs === 'function') segs += detectLeadingAdSegs(response.data);
+                                    if (segs > 0) response.data = stripLeadingSegments(response.data, segs);
                                 }
                             } catch (e) {}
                             origOnSuccess(response, stats, ctx, networkDetails);
@@ -2800,11 +2834,15 @@ export default {
         //  m3u8代理
         if (url.searchParams.has('m3u8')) {// 处理m3u8地址
             const m3u8Url = url.searchParams.get('m3u8');
-            const skip = Math.max(0, parseInt(url.searchParams.get('skip') || '1', 10));
+            // 默认不跳分片（外部播放器直接访问时保持清单完整）；跳过逻辑由前端/显式参数控制
+            const skip = Math.max(0, parseInt(url.searchParams.get('skip') || '0', 10) || 0);
+            // px=1 分片走同源代理（修复分片 CDN 无 CORS 头）；auto=1 自动识别片头广告区块
+            const px = url.searchParams.has('px');
+            const auto = url.searchParams.has('auto');
             // 逐条日志按需开启：请求参数 debug=1 或环境变量 DEBUG_MEDIA=1
             const debug = MEDIA_DEBUG || url.searchParams.has('debug') || !!(env && env.DEBUG_MEDIA);
             try {
-                let text = await handleM3u8Proxy(m3u8Url, skip, debug, url.origin);
+                let text = await handleM3u8Proxy(m3u8Url, skip, debug, url.origin, px, auto);
                 return new Response(text, {
                     headers: {
                         'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
@@ -2834,6 +2872,38 @@ export default {
 function safeDecode(s) {// 安全解码，失败时返回原值
     try { return decodeURIComponent(s); } catch { return s; }
 }
+function detectLeadingAdSegs(manifestText, maxAdSecs) {// 简单片头广告识别：以 #EXT-X-DISCONTINUITY 分块，VOD 清单中首块时长小于阈值且后续仍有分片时，判定首块为片头广告，返回其分片数
+    const limit = Number(maxAdSecs) > 0 ? Number(maxAdSecs) : 90;
+    if (typeof manifestText !== 'string') return 0;
+    // 仅对 VOD（含 ENDLIST）识别：直播窗口流首块可能是正在播放的内容，误删会导致黑屏
+    if (manifestText.indexOf('#EXT-X-ENDLIST') < 0) return 0;
+    // 无加密切换/拼接边界则没有识别依据，不做任何删除
+    if (manifestText.indexOf('#EXT-X-DISCONTINUITY') < 0) return 0;
+    const lines = manifestText.split('\n');
+    let blockDur = 0, blockSegs = 0, firstBlockDone = false, hasMoreAfter = false;
+    let pendingInf = 0;
+    for (let i = 0; i < lines.length; i++) {
+        const t = lines[i].trim();
+        if (t.startsWith('#EXTINF')) {
+            const d = parseFloat(t.slice(8));
+            if (d > 0) pendingInf = d;
+            continue;
+        }
+        // 注意排除 #EXT-X-DISCONTINUITY-SEQUENCE 标签
+        if (t.startsWith('#EXT-X-DISCONTINUITY') && t.indexOf('-SEQUENCE') < 0) {
+            if (!firstBlockDone) firstBlockDone = true;
+            continue;
+        }
+        if (t && !t.startsWith('#')) {
+            if (firstBlockDone) hasMoreAfter = true;
+            else { blockDur += pendingInf; blockSegs++; }
+            pendingInf = 0;
+        }
+    }
+    if (blockSegs > 0 && hasMoreAfter && blockDur > 0 && blockDur < limit) return blockSegs;
+    return 0;
+}
+
 function stripLeadingSegments(manifestText, skipSegs) {// 浏览器侧跳过片头广告：成对删除前 skipSegs 个分片（#EXTINF+URL），修正 MEDIA-SEQUENCE 兼容 AES 隐式 IV
     const lines = manifestText.split('\n');
     // 至少保留 1 个分片：skip 超过总数时不破坏清单（保播放优先）
