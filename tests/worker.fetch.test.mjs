@@ -247,3 +247,39 @@ test('/?u= 代理二进制安全转发并携带 Referer', async (t) => {
     const init = mock.mock.calls[0].arguments[1];
     assert.equal(init.headers['Referer'], 'https://src.example.com/index.m3u8'); // 防盗链 Referer 转发
 });
+
+test('/?m3u8= skip=2 成对删除片头分片并修正 MEDIA-SEQUENCE', async (t) => {
+    const m3u8 = [
+        '#EXTM3U',
+        '#EXT-X-VERSION:3',
+        '#EXT-X-MEDIA-SEQUENCE:0',
+        '#EXT-X-KEY:METHOD=AES-128,URI="https://ks.example.com/key.key"',
+        '#EXTINF:3,',
+        'ad0.ts',
+        '#EXT-X-DISCONTINUITY',
+        '#EXTINF:3,',
+        'ad1.ts',
+        '#EXTINF:5,',
+        'main0.ts',
+        '#EXT-X-ENDLIST',
+        ''
+    ].join('\n');
+    t.mock.method(globalThis, 'fetch', async () => new Response(m3u8, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
+    const res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/index.m3u8') + '&skip=2'));
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.ok(text.includes('#EXT-X-MEDIA-SEQUENCE:2')); // 隐式 IV 依赖序列号，必须偏移
+    assert.ok(!text.includes('ad0.ts') && !text.includes('ad1.ts')); // 广告分片连 EXTINF 一起删除
+    assert.ok(text.includes('main0.ts')); // 正片保留
+    assert.ok(text.includes('key.key')); // KEY 块保留供正片解密
+    assert.equal((text.match(/#EXT-X-DISCONTINUITY/g) || []).length, 1); // 连续边界去重
+});
+
+test('/?m3u8= skip 大于分片总数时原样返回', async (t) => {
+    const m3u8 = '#EXTM3U\n#EXTINF:5,\nmain0.ts\n#EXT-X-ENDLIST\n';
+    t.mock.method(globalThis, 'fetch', async () => new Response(m3u8, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
+    const res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/index.m3u8') + '&skip=5'));
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.ok(text.includes('main0.ts')); // 一个都删不了时不破坏清单
+});

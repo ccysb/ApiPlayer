@@ -151,26 +151,15 @@ async function handleM3u8Proxy(rawUrl, skip = 1, debug = false, origin = '') {
     }).join('\n');
 
     if (skip > 0) {
-        const segLines = text.split('\n');
-        const out = [];
-        let skipped = 0;
-
-        for (let i = 0; i < segLines.length; i++) {
-            const raw = segLines[i];
-            const line = raw.trim();
-            const isSeg = line && !line.startsWith('#') && (line.includes('.ts') || line.includes('.m4s'));
-
-            if (isSeg) {
-                stats.segments++;
-                if (skipped < skip) {
-                    skipped++;
-                    stats.skipped++;
-                    continue;
-                }
-            }
-            out.push(raw);
-        }
-        text = out.join('\n');
+        // 旧实现是硬删分片 URL 行（保留 EXTINF 悬空标签），会破坏加密流的序列号/KEY 结构导致无法播放；
+        // 现统一走 stripLeadingSegments：成对删除 + 修正 MEDIA-SEQUENCE
+        const before = text.split('\n').filter(line => {
+            const t = line.trim();
+            return t && !t.startsWith('#') && (t.includes('.ts') || t.includes('.m4s'));
+        }).length;
+        text = stripLeadingSegments(text, skip);
+        stats.segments = before;
+        stats.skipped = Math.min(skip, before);
     } else {
         // skip=0 时同样统计分片数，保证汇总信息准确（不额外输出日志）
         stats.segments = text.split('\n').filter(line => {
@@ -974,6 +963,10 @@ const HTML = `<!DOCTYPE html>
               <input type="number" min="0" x-model.number="editingSource.introTime" class="w-14 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
               <span class="text-xs text-gray-500">秒</span>
             </div>
+            <div class="flex items-center gap-1">
+              <input type="number" min="0" x-model.number="editingSource.adSkipSegs" class="w-12 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
+              <span class="text-xs text-gray-500">广告分片</span>
+            </div>
           </div>
           <div class="flex items-center gap-4 mb-3">
             <label class="flex items-center gap-1.5 text-sm cursor-pointer">
@@ -1147,6 +1140,10 @@ const HTML = `<!DOCTYPE html>
           <span class="text-xs text-gray-500">秒</span>
           <button @click="setIntroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
         </div>
+        <div x-show="cfg.skipIntro" class="flex items-center gap-2 pl-4">
+          <input type="number" min="0" x-model.number="cfg.adSkipSegs" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
+          <span class="text-xs text-gray-500">片头广告分片（浏览器侧跳过，0=不跳）</span>
+        </div>
       </div>
       <div class="space-y-2">
         <label class="flex items-center justify-between text-sm cursor-pointer">
@@ -1186,7 +1183,7 @@ function app() {// 应用函数
         placeholderImg: 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==',
         sources: JSON.parse(localStorage.getItem('cms_src') || '[]'),
         cfg: JSON.parse(localStorage.getItem('cms_cfg') ||
-            '{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"listLayout":"poster","cardWall":false,"cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}'
+            '{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"listLayout":"poster","cardWall":false,"cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}'
         ),
         currentUrlType: 'unknown',
         sniffedUrl: null,
@@ -1257,7 +1254,7 @@ function app() {// 应用函数
             // 浏览器扩展没有同源服务端，改用直连模式（扩展 host_permissions 允许跨域请求）
             this.directMode = this.isExtensionContext();
             // 合并默认 cfg，兼容旧版本 localStorage 缺失字段
-            const def = JSON.parse('{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"listLayout":"poster","cardWall":false,"apiProxy":"","cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}');
+            const def = JSON.parse('{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"listLayout":"poster","cardWall":false,"apiProxy":"","cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}');
             this.cfg = Object.assign({}, def, this.cfg);
             this.cfg.cardTags = Object.assign({}, def.cardTags, this.cfg.cardTags || {});
             // 旧版本配置迁移：无限滚动开关是分页模式的唯一来源，cardWall 默认关闭
@@ -1956,6 +1953,7 @@ function app() {// 应用函数
                 url: '',
                 skipIntro: false,
                 introTime: 0,
+                adSkipSegs: 0,
                 skipOutro: false,
                 outroTime: 0,
                 blacklist: ''
@@ -1965,7 +1963,7 @@ function app() {// 应用函数
         editSource(i) {// 编辑源
             this.editingIdx = i;
             this.editingSource = {
-                skipIntro: false, introTime: 0, skipOutro: false, outroTime: 0, blacklist: '',
+                skipIntro: false, introTime: 0, adSkipSegs: 0, skipOutro: false, outroTime: 0, blacklist: '',
                 ...this.sources[i]
             };
             this.showSourceEdit = true;
@@ -2372,19 +2370,21 @@ function app() {// 应用函数
         },
         getActiveSkipSettings() {// 取当前激活源的跳过设置，覆盖全局 cfg（用于本次播放）
             const src = this.getActiveSource();
-            if (src && (src.skipIntro || src.skipOutro)) {
+            if (src && (src.skipIntro || src.skipOutro || Number(src.adSkipSegs) > 0)) {
                 return {
                     skipIntro: !!src.skipIntro,
                     introTime: Number(src.introTime) || 0,
                     skipOutro: !!src.skipOutro,
-                    outroTime: Number(src.outroTime) || 0
+                    outroTime: Number(src.outroTime) || 0,
+                    adSkipSegs: Math.max(0, Number(src.adSkipSegs) || 0)
                 };
             }
             return {
                 skipIntro: this.cfg.skipIntro,
                 introTime: this.cfg.introTime,
                 skipOutro: this.cfg.skipOutro,
-                outroTime: this.cfg.outroTime
+                outroTime: this.cfg.outroTime,
+                adSkipSegs: Math.max(0, Number(this.cfg.adSkipSegs) || 0)
             };
         },
         async renderPlayer() {// 渲染播放器
@@ -2464,7 +2464,7 @@ function app() {// 应用函数
                 let startPos = -1;
                 if (hasHis) startPos = h.last_time;
                 else if (wantIntro) startPos = this._skip.introTime;
-                this._hls = this.createHls(startPos);
+                this._hls = this.createHls(startPos, this._skip.adSkipSegs);
                 this._hls.loadSource(url);
                 this._hls.attachMedia(v);
             } else {
@@ -2532,7 +2532,7 @@ function app() {// 应用函数
                             let startPos = -1;
                             if (h && h.last_source_index === this.playSrc && h.last_episode_index === this.playEp && h.last_time > 0) startPos = h.last_time;
                             else if (this._skip.skipIntro && this._skip.introTime > 0) startPos = this._skip.introTime;
-                            this._hls = this.createHls(startPos);
+                            this._hls = this.createHls(startPos, this._skip.adSkipSegs);
                             this._hls.loadSource(m3u8Url);
                             this._hls.attachMedia(video);
                         } else {
@@ -2620,7 +2620,7 @@ function app() {// 应用函数
             }
             document.body.removeChild(ta);
         },
-        createHls(startPos) {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
+        createHls(startPos, skipSegs) {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
             // hls.js 默认 debug:false，但显式声明并在 logger 层拦截，防止版本默认值变化或误开导致刷屏。
             // log/info（含逐分片加载信息）默认静默；warn/error 保留，但做节流避免错误风暴刷屏。
             const self = this;
@@ -2643,6 +2643,24 @@ function app() {// 应用函数
             // 起播定位（跳过片头/历史进度）：hls 内部会把 startPosition clamp 到有效分片区间，
             // 且直接从目标分片开始加载，避免起播后 seek 跨加密切换区产生竞态
             if (startPos > 0) cfg.startPosition = startPos;
+            // 片头广告分片跳过：浏览器侧 manifest loader 成对删除分片（服务端 skip=N 硬删会破坏加密流结构）
+            if (skipSegs > 0 && typeof stripLeadingSegments === 'function') {
+                const BaseLoader = Hls.DefaultConfig.loader;
+                cfg.loader = class SkipAdsLoader extends BaseLoader {
+                    load(context, config, callbacks) {
+                        const origOnSuccess = callbacks.onSuccess;
+                        callbacks.onSuccess = function (response, stats, ctx, networkDetails) {
+                            try {
+                                if (typeof response.data === 'string' && response.data.indexOf('#EXTINF') >= 0) {
+                                    response.data = stripLeadingSegments(response.data, skipSegs);
+                                }
+                            } catch (e) {}
+                            origOnSuccess(response, stats, ctx, networkDetails);
+                        };
+                        super.load(context, config, callbacks);
+                    }
+                };
+            }
             const hls = new Hls(cfg);
             // 跳过片头 seek 等场景可能触发 fatal 错误（媒体缓冲异常 / 分片已滚出播放列表），
             // 不处理会直接卡死无法播放：按错误类型自动恢复
@@ -2815,6 +2833,57 @@ export default {
 };
 function safeDecode(s) {// 安全解码，失败时返回原值
     try { return decodeURIComponent(s); } catch { return s; }
+}
+function stripLeadingSegments(manifestText, skipSegs) {// 浏览器侧跳过片头广告：成对删除前 skipSegs 个分片（#EXTINF+URL），修正 MEDIA-SEQUENCE 兼容 AES 隐式 IV
+    const lines = manifestText.split('\n');
+    // 至少保留 1 个分片：skip 超过总数时不破坏清单（保播放优先）
+    const totalSegs = lines.filter(l => l.trim().startsWith('#EXTINF')).length;
+    const n = Math.min(parseInt(skipSegs, 10) || 0, Math.max(0, totalSegs - 1));
+    if (n <= 0 || typeof manifestText !== 'string' || manifestText.indexOf('#EXTINF') < 0) return manifestText;
+    const out = [];
+    let removed = 0;
+    let seq = 0;
+    let hasSeqLine = false;
+    let seqLineIdx = -1;
+    for (let i = 0; i < lines.length; i++) {
+        const t = lines[i].trim();
+        if (t.startsWith('#EXT-X-MEDIA-SEQUENCE')) {
+            seq = parseInt(t.split(':')[1], 10) || 0;
+            hasSeqLine = true;
+            seqLineIdx = out.length;
+            out.push(lines[i]);
+            continue;
+        }
+        // 连续 DISCONTINUITY 去重：广告块被删后会残留相邻边界标签，会产生空 discontinuity
+        if (t.startsWith('#EXT-X-DISCONTINUITY')) {
+            const last = out.length ? out[out.length - 1].trim() : '';
+            if (last.startsWith('#EXT-X-DISCONTINUITY')) continue;
+        }
+        if (removed < n && t.startsWith('#EXTINF')) {
+            removed++;
+            // 删除 EXTINF 后，跳过其后的标签行（KEY/DISCONTINUITY 等保留），找到第一个非注释行（分片 URL）一并删除
+            let j = i + 1;
+            while (j < lines.length) {
+                const nt = lines[j].trim();
+                if (!nt || nt.startsWith('#')) { j++; continue; }
+                break;
+            }
+            if (j < lines.length) i = j;
+            continue;
+        }
+        out.push(lines[i]);
+    }
+    if (removed === 0) return manifestText;
+    // 隐式 IV = MEDIA-SEQUENCE + 分片索引：删除分片后必须同步偏移序列号，否则 AES 解密失败
+    const newSeq = seq + removed;
+    if (hasSeqLine && seqLineIdx >= 0) {
+        out[seqLineIdx] = '#EXT-X-MEDIA-SEQUENCE:' + newSeq;
+    } else {
+        // VOD 清单常省略 MEDIA-SEQUENCE（默认 0），删除分片后需显式声明
+        const hdr = out.findIndex(l => l.trim().startsWith('#EXTM3U'));
+        out.splice(hdr >= 0 ? hdr + 1 : 0, 0, '#EXT-X-MEDIA-SEQUENCE:' + newSeq);
+    }
+    return out.join('\n');
 }
 
 async function handleParse(rawUrl) {// 解析播放地址
