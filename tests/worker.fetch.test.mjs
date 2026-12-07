@@ -67,27 +67,16 @@ function m3u8Request(url, extra = '') {
     return new Request('http://localhost/?m3u8=' + encodeURIComponent(url) + extra);
 }
 
-test('m3u8 相对分片地址绝对化（skip=0）', async (t) => {
+test('m3u8 相对分片地址绝对化', async (t) => {
     t.mock.method(globalThis, 'fetch', async () => new Response(
         '#EXTM3U\n#EXTINF:10,\nseg0.ts\n#EXTINF:10,\nseg1.ts\n#EXT-X-ENDLIST\n'
     ));
-    const res = await worker.fetch(m3u8Request('https://cdn.example.com/live/index.m3u8', '&skip=0'));
+    const res = await worker.fetch(m3u8Request('https://cdn.example.com/live/index.m3u8'));
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type'), /application\/vnd\.apple\.mpegurl/);
     const body = await res.text();
     assert.ok(body.includes('https://cdn.example.com/live/seg0.ts'));
     assert.ok(body.includes('https://cdn.example.com/live/seg1.ts'));
-});
-
-test('m3u8 skip=1 跳过首个分片但保留标签', async (t) => {
-    t.mock.method(globalThis, 'fetch', async () => new Response(
-        '#EXTM3U\n#EXTINF:10,\nseg0.ts\n#EXTINF:10,\nseg1.ts\n#EXT-X-ENDLIST\n'
-    ));
-    const res = await worker.fetch(m3u8Request('https://cdn.example.com/live/index.m3u8', '&skip=1'));
-    const body = await res.text();
-    assert.ok(!body.includes('https://cdn.example.com/live/seg0.ts'));
-    assert.ok(body.includes('https://cdn.example.com/live/seg1.ts'));
-    assert.ok(body.includes('#EXTINF:10,'));
 });
 
 test('m3u8 master playlist 二次抓取子列表', async (t) => {
@@ -246,128 +235,4 @@ test('/?u= 代理二进制安全转发并携带 Referer', async (t) => {
     assert.deepEqual(Array.from(buf), [0, 1, 2, 250, 251, 252]); // 二进制不被 text 损坏
     const init = mock.mock.calls[0].arguments[1];
     assert.equal(init.headers['Referer'], 'https://src.example.com/index.m3u8'); // 防盗链 Referer 转发
-});
-
-test('/?m3u8= skip=2 成对删除片头分片并修正 MEDIA-SEQUENCE', async (t) => {
-    const m3u8 = [
-        '#EXTM3U',
-        '#EXT-X-VERSION:3',
-        '#EXT-X-MEDIA-SEQUENCE:0',
-        '#EXT-X-KEY:METHOD=AES-128,URI="https://ks.example.com/key.key"',
-        '#EXTINF:3,',
-        'ad0.ts',
-        '#EXT-X-DISCONTINUITY',
-        '#EXTINF:3,',
-        'ad1.ts',
-        '#EXTINF:5,',
-        'main0.ts',
-        '#EXT-X-ENDLIST',
-        ''
-    ].join('\n');
-    t.mock.method(globalThis, 'fetch', async () => new Response(m3u8, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
-    const res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/index.m3u8') + '&skip=2'));
-    assert.equal(res.status, 200);
-    const text = await res.text();
-    assert.ok(text.includes('#EXT-X-MEDIA-SEQUENCE:2')); // 隐式 IV 依赖序列号，必须偏移
-    assert.ok(!text.includes('ad0.ts') && !text.includes('ad1.ts')); // 广告分片连 EXTINF 一起删除
-    assert.ok(text.includes('main0.ts')); // 正片保留
-    assert.ok(text.includes('key.key')); // KEY 块保留供正片解密
-    assert.equal((text.match(/#EXT-X-DISCONTINUITY/g) || []).length, 1); // 连续边界去重
-});
-
-test('/?m3u8= skip 大于分片总数时原样返回', async (t) => {
-    const m3u8 = '#EXTM3U\n#EXTINF:5,\nmain0.ts\n#EXT-X-ENDLIST\n';
-    t.mock.method(globalThis, 'fetch', async () => new Response(m3u8, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
-    const res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/index.m3u8') + '&skip=5'));
-    assert.equal(res.status, 200);
-    const text = await res.text();
-    assert.ok(text.includes('main0.ts')); // 一个都删不了时不破坏清单
-});
-
-test('/?m3u8= auto=1 自动识别片头广告区块（DISCONTINUITY 首块时长小于阈值）', async (t) => {
-    const m3u8 = [
-        '#EXTM3U',
-        '#EXT-X-TARGETDURATION:6',
-        '#EXT-X-MEDIA-SEQUENCE:0',
-        '#EXTINF:3,',
-        'ad0.ts',
-        '#EXTINF:3,',
-        'ad1.ts',
-        '#EXT-X-DISCONTINUITY',
-        '#EXT-X-KEY:METHOD=AES-128,URI="https://ks.example.com/key.key"',
-        '#EXTINF:240,',
-        'main0.ts',
-        '#EXTINF:240,',
-        'main1.ts',
-        '#EXT-X-ENDLIST',
-        ''
-    ].join('\n');
-    t.mock.method(globalThis, 'fetch', async () => new Response(m3u8, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
-    const res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/index.m3u8') + '&skip=0&auto=1'));
-    assert.equal(res.status, 200);
-    const text = await res.text();
-    assert.ok(!text.includes('ad0.ts') && !text.includes('ad1.ts')); // 首块 6s 判定为片头广告被删除
-    assert.ok(text.includes('main0.ts') && text.includes('key.key')); // 正片与 KEY 保留
-    assert.ok(text.includes('#EXT-X-MEDIA-SEQUENCE:2')); // 序列号修正兼容隐式 IV
-});
-
-test('/?m3u8= auto=1 首块超过阈值或直播流不删除', async (t) => {
-    const vod = [
-        '#EXTM3U',
-        '#EXT-X-MEDIA-SEQUENCE:0',
-        '#EXTINF:120,',
-        'intro0.ts',
-        '#EXT-X-DISCONTINUITY',
-        '#EXTINF:240,',
-        'main0.ts',
-        '#EXT-X-ENDLIST',
-        ''
-    ].join('\n');
-    t.mock.method(globalThis, 'fetch', async () => new Response(vod, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
-    let res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/index.m3u8') + '&skip=0&auto=1'));
-    let text = await res.text();
-    assert.ok(text.includes('intro0.ts')); // 首块 120s 超过阈值，不判为广告
-
-    const live = [
-        '#EXTM3U',
-        '#EXT-X-MEDIA-SEQUENCE:100',
-        '#EXTINF:6,',
-        'live0.ts',
-        '#EXT-X-DISCONTINUITY',
-        '#EXTINF:6,',
-        'live1.ts',
-        '' // 无 ENDLIST：直播窗口流
-    ].join('\n');
-    t.mock.method(globalThis, 'fetch', async () => new Response(live, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
-    res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/live.m3u8') + '&skip=0&auto=1'));
-    text = await res.text();
-    assert.ok(text.includes('live0.ts') && text.includes('live1.ts')); // 直播流不识别不删除
-});
-
-test('/?m3u8= px=1 分片改写为同源代理并携带 ref 防盗链', async (t) => {
-    const m3u8 = [
-        '#EXTM3U',
-        '#EXTINF:6,',
-        'seg0.ts',
-        '#EXTINF:6,',
-        'https://cdn.example.com/abs/seg1.ts',
-        '#EXT-X-ENDLIST',
-        ''
-    ].join('\n');
-    t.mock.method(globalThis, 'fetch', async () => new Response(m3u8, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
-    const res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/index.m3u8') + '&skip=0&px=1'));
-    assert.equal(res.status, 200);
-    const text = await res.text();
-    // 相对分片绝对化后再代理化；绝对分片直接代理化；ref 携带 m3u8 地址
-    assert.ok(text.includes('/?u=' + encodeURIComponent('https://src.example.com/seg0.ts') + '&ref='));
-    assert.ok(text.includes('/?u=' + encodeURIComponent('https://cdn.example.com/abs/seg1.ts') + '&ref='));
-    assert.ok(!text.includes('seg0.ts\n')); // 不再有直连分片行
-});
-
-test('/?m3u8= 不带 skip 参数时默认不删分片（外部播放器完整播放）', async (t) => {
-    const m3u8 = '#EXTM3U\n#EXTINF:6,\nseg0.ts\n#EXT-X-ENDLIST\n';
-    t.mock.method(globalThis, 'fetch', async () => new Response(m3u8, { headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } }));
-    const res = await worker.fetch(new Request('http://localhost/?m3u8=' + encodeURIComponent('https://src.example.com/index.m3u8')));
-    const text = await res.text();
-    assert.ok(text.includes('seg0.ts'));
 });

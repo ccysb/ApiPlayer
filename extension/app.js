@@ -5,7 +5,7 @@ function app() {// 应用函数
         placeholderImg: 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==',
         sources: JSON.parse(localStorage.getItem('cms_src') || '[]'),
         cfg: JSON.parse(localStorage.getItem('cms_cfg') ||
-            '{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"autoAdSkip":true,"proxySegs":true,"listLayout":"poster","cardWall":false,"cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}'
+            '{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"listLayout":"poster","cardWall":false,"cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}'
         ),
         currentUrlType: 'unknown',
         sniffedUrl: null,
@@ -76,7 +76,7 @@ function app() {// 应用函数
             // 浏览器扩展没有同源服务端，改用直连模式（扩展 host_permissions 允许跨域请求）
             this.directMode = this.isExtensionContext();
             // 合并默认 cfg，兼容旧版本 localStorage 缺失字段
-            const def = JSON.parse('{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"autoAdSkip":true,"proxySegs":true,"listLayout":"poster","cardWall":false,"apiProxy":"","cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}');
+            const def = JSON.parse('{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"listLayout":"poster","cardWall":false,"apiProxy":"","cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}');
             this.cfg = Object.assign({}, def, this.cfg);
             this.cfg.cardTags = Object.assign({}, def.cardTags, this.cfg.cardTags || {});
             // 旧版本配置迁移：无限滚动开关是分页模式的唯一来源，cardWall 默认关闭
@@ -775,7 +775,6 @@ function app() {// 应用函数
                 url: '',
                 skipIntro: false,
                 introTime: 0,
-                adSkipSegs: 0,
                 skipOutro: false,
                 outroTime: 0,
                 blacklist: ''
@@ -785,7 +784,7 @@ function app() {// 应用函数
         editSource(i) {// 编辑源
             this.editingIdx = i;
             this.editingSource = {
-                skipIntro: false, introTime: 0, adSkipSegs: 0, skipOutro: false, outroTime: 0, blacklist: '',
+                skipIntro: false, introTime: 0, skipOutro: false, outroTime: 0, blacklist: '',
                 ...this.sources[i]
             };
             this.showSourceEdit = true;
@@ -1085,16 +1084,6 @@ function app() {// 应用函数
             this.currentUrlType = 'unknown';
             return 'unknown';
         },
-        toM3u8ProxyUrl(u) {// m3u8 走服务端代理改写：分片绝对化 + AES 密钥/初始化段代理转发，解决跨域密钥被 CORS/防盗链拒绝
-            if (this.directMode) return u; // 扩展直连无代理服务，保持原地址
-            const base = String(this.cfg.apiProxy || '').trim().replace(/\/+$/, '');
-            let q = '/?m3u8=' + encodeURIComponent(u) + '&skip=0';
-            // px=1：分片也走同源代理，修复分片 CDN 不带 CORS 头导致浏览器无法加载（原生播放器无此限制）
-            if (this.cfg.proxySegs !== false) q += '&px=1';
-            // auto=1：服务端按 DISCONTINUITY 区块自动识别片头广告并删除
-            if (this.cfg.autoAdSkip !== false) q += '&auto=1';
-            return (base || '') + q;
-        },
         rebuildM3u8Url() {// 重建构建m3u8播放地址
             const eps = this.currentEps();
             if (!eps[this.playEp]) return;
@@ -1144,10 +1133,9 @@ function app() {// 应用函数
         },
         renderPlayerWithUrl(url) {// 渲染播放器
             this._playToken++; // 作废仍在等待中的异步嗅探结果
-            if (url && url.includes('.m3u8')) url = this.toM3u8ProxyUrl(url);
             const box = document.getElementById('playerBox');
             this.destroyPlayers();
-            box.innerHTML = '<div class="sm:absolute inset-0 flex items-center justify-center"><div class="w-full h-full" id="playerMount"></div></div>';
+            box.innerHTML = '<div class="w-full h-full"><div class="w-full h-full" id="playerMount"></div></div>';
             this.isWebPlayer = false;
             if (this.cfg.playerType === 'art') {
                 this.renderArtPlayer(url, box);
@@ -1197,21 +1185,19 @@ function app() {// 应用函数
         },
         getActiveSkipSettings() {// 取当前激活源的跳过设置，覆盖全局 cfg（用于本次播放）
             const src = this.getActiveSource();
-            if (src && (src.skipIntro || src.skipOutro || Number(src.adSkipSegs) > 0)) {
+            if (src && (src.skipIntro || src.skipOutro)) {
                 return {
                     skipIntro: !!src.skipIntro,
                     introTime: Number(src.introTime) || 0,
                     skipOutro: !!src.skipOutro,
-                    outroTime: Number(src.outroTime) || 0,
-                    adSkipSegs: Math.max(0, Number(src.adSkipSegs) || 0)
+                    outroTime: Number(src.outroTime) || 0
                 };
             }
             return {
                 skipIntro: this.cfg.skipIntro,
                 introTime: this.cfg.introTime,
                 skipOutro: this.cfg.skipOutro,
-                outroTime: this.cfg.outroTime,
-                adSkipSegs: Math.max(0, Number(this.cfg.adSkipSegs) || 0)
+                outroTime: this.cfg.outroTime
             };
         },
         async renderPlayer() {// 渲染播放器
@@ -1248,10 +1234,9 @@ function app() {// 应用函数
             }
             if (token !== this._playToken || !this.showPlayer) return;
             let url = playUrl;
-            if (url && url.includes('.m3u8')) url = this.toM3u8ProxyUrl(url);
             const box = document.getElementById('playerBox');
             this.destroyPlayers();
-            box.innerHTML = '<div class="sm:absolute inset-0 flex items-center justify-center"><div class="w-full h-full" id="playerMount"></div></div>';
+            box.innerHTML = '<div class="w-full h-full"><div class="w-full h-full" id="playerMount"></div></div>';
             if (this.currentUrlType === 'webpage' || this.currentUrlType === 'iframe' || this.currentUrlType === 'unknown') {
                 if (this.sniffedUrlType === 'original' || !this.sniffedUrl) {
                     this.isWebPlayer = true;
@@ -1291,7 +1276,7 @@ function app() {// 应用函数
                 let startPos = -1;
                 if (hasHis) startPos = h.last_time;
                 else if (wantIntro) startPos = this._skip.introTime;
-                this._hls = this.createHls(startPos, this._skip.adSkipSegs, this.cfg.autoAdSkip !== false);
+                this._hls = this.createHls(startPos);
                 this._hls.loadSource(url);
                 this._hls.attachMedia(v);
             } else {
@@ -1359,7 +1344,7 @@ function app() {// 应用函数
                             let startPos = -1;
                             if (h && h.last_source_index === this.playSrc && h.last_episode_index === this.playEp && h.last_time > 0) startPos = h.last_time;
                             else if (this._skip.skipIntro && this._skip.introTime > 0) startPos = this._skip.introTime;
-                            this._hls = this.createHls(startPos, this._skip.adSkipSegs, this.cfg.autoAdSkip !== false);
+                            this._hls = this.createHls(startPos);
                             this._hls.loadSource(m3u8Url);
                             this._hls.attachMedia(video);
                         } else {
@@ -1447,7 +1432,7 @@ function app() {// 应用函数
             }
             document.body.removeChild(ta);
         },
-        createHls(startPos, skipSegs, autoAd) {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
+        createHls(startPos) {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
             // hls.js 默认 debug:false，但显式声明并在 logger 层拦截，防止版本默认值变化或误开导致刷屏。
             // log/info（含逐分片加载信息）默认静默；warn/error 保留，但做节流避免错误风暴刷屏。
             const self = this;
@@ -1470,27 +1455,6 @@ function app() {// 应用函数
             // 起播定位（跳过片头/历史进度）：hls 内部会把 startPosition clamp 到有效分片区间，
             // 且直接从目标分片开始加载，避免起播后 seek 跨加密切换区产生竞态
             if (startPos > 0) cfg.startPosition = startPos;
-            // 片头广告分片跳过：浏览器侧 manifest loader 成对删除分片（服务端 skip=N 硬删会破坏加密流结构）
-            // autoAd：先按 DISCONTINUITY 区块自动识别片头广告，再叠加手动 adSkipSegs（先跳广告、后做片头定位）
-            if ((skipSegs > 0 || autoAd) && typeof stripLeadingSegments === 'function') {
-                const BaseLoader = Hls.DefaultConfig.loader;
-                cfg.loader = class SkipAdsLoader extends BaseLoader {
-                    load(context, config, callbacks) {
-                        const origOnSuccess = callbacks.onSuccess;
-                        callbacks.onSuccess = function (response, stats, ctx, networkDetails) {
-                            try {
-                                if (typeof response.data === 'string' && response.data.indexOf('#EXTINF') >= 0) {
-                                    let segs = skipSegs > 0 ? skipSegs : 0;
-                                    if (autoAd && typeof detectLeadingAdSegs === 'function') segs += detectLeadingAdSegs(response.data);
-                                    if (segs > 0) response.data = stripLeadingSegments(response.data, segs);
-                                }
-                            } catch (e) {}
-                            origOnSuccess(response, stats, ctx, networkDetails);
-                        };
-                        super.load(context, config, callbacks);
-                    }
-                };
-            }
             const hls = new Hls(cfg);
             // 跳过片头 seek 等场景可能触发 fatal 错误（媒体缓冲异常 / 分片已滚出播放列表），
             // 不处理会直接卡死无法播放：按错误类型自动恢复

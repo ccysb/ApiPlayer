@@ -599,10 +599,6 @@
               <input type="number" min="0" x-model.number="editingSource.introTime" class="w-14 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
               <span class="text-xs text-gray-500">秒</span>
             </div>
-            <div class="flex items-center gap-1">
-              <input type="number" min="0" x-model.number="editingSource.adSkipSegs" class="w-12 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
-              <span class="text-xs text-gray-500">广告分片</span>
-            </div>
           </div>
           <div class="flex items-center gap-4 mb-3">
             <label class="flex items-center gap-1.5 text-sm cursor-pointer">
@@ -641,36 +637,53 @@
   </div>
 </div>
 
-<div x-show="showPlayer" x-transition class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center" @click.self="closePlayer()">
-  <div class="bg-white dark:bg-gray-900 w-full max-w-8xl overflow-hidden h-screen flex flex-col sm:flex-row relative" @click.stop>
-    <div class="flex-1 flex flex-col min-w-0 relative" @mouseenter="playerHover=true" @mouseleave="playerHover=false" @mousemove="touchPlayerUI()" @touchstart.passive="touchPlayerUI()">
-      <div class="p-3 border-b border-gray-200 dark:border-gray-800 flex items-center gap-2 sm:hidden">
-        <h3 class="font-bold text-sm truncate" x-text="playerTitle"></h3>
-        <button @click="closePlayer()" class="ml-auto p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+<div x-show="showPlayer" x-transition class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-stretch sm:items-center justify-center sm:p-4 lg:p-6" @click.self="closePlayer()">
+  <div class="relative bg-white dark:bg-gray-900 w-full h-full sm:h-auto sm:max-h-[92vh] sm:w-[min(96vw,900px)] sm:rounded-2xl sm:shadow-2xl lg:h-[min(88vh,780px)] lg:w-[min(96vw,1180px)] flex flex-col lg:flex-row overflow-hidden" @click.stop>
+
+    <!-- 播放列 -->
+    <div class="flex-1 flex flex-col min-w-0 min-h-0 relative" @mouseenter="playerHover=true" @mouseleave="playerHover=false" @mousemove="touchPlayerUI()" @touchstart.passive="touchPlayerUI()">
+
+      <!-- 顶栏：标题 + 操作（收藏/下载/分享/设置）+ 手机端关闭 -->
+      <div class="shrink-0 flex items-center gap-0.5 sm:gap-1 px-2 sm:px-3 py-1.5 sm:py-2 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
+        <h3 class="font-bold text-sm truncate flex-1 min-w-0 pr-1" x-text="playerTitle"></h3>
+        <button @click="favCurrentItem()" class="shrink-0 p-1.5 sm:p-2 rounded-lg transition-colors" :class="isFavCurrent()?'text-red-500 bg-red-50 dark:bg-red-900/20':'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'" title="收藏">
+          <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" :class="isFavCurrent()?'fill-red-500':''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
+        </button>
+        <button @click="downloadCurrent()" class="shrink-0 p-1.5 sm:p-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" title="下载">
+          <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+        </button>
+        <button @click="shareCurrent()" class="shrink-0 p-1.5 sm:p-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" title="分享">
+          <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
+        </button>
+        <button @click="showPlayerSettings=!showPlayerSettings" class="shrink-0 p-1.5 sm:p-2 rounded-lg transition-colors" :class="showPlayerSettings?'bg-primary-100 dark:bg-primary-900/30 text-primary-600':'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'" title="设置">
+          <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        </button>
+        <button @click="closePlayer()" class="sm:hidden shrink-0 p-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" title="关闭">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
 
-      <div class="bg-black relative flex-1 min-h-0" id="playerBox"></div>
-
-      <!-- 浮动关闭按钮：位于播放器窗口右上角，鼠标/触摸活动时显示，静止 3 秒自动隐藏 -->
-      <button x-show="showCloseBtn" x-transition.opacity @click="closePlayer()"
-        class="absolute top-3 right-3 z-20 p-2 rounded-full bg-black/50 backdrop-blur text-white hover:bg-black/70 transition-colors" title="关闭">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-      </button>
-
-      <button @click="togglePlayerSidebar()"
-        class="hidden sm:block absolute top-1/2 -translate-y-1/2 z-10 w-6 h-16 items-center justify-center transition-all opacity-0 hover:opacity-100"
-        :class="playerHover?'opacity-100':'opacity-0'"
-        style="right: 0;background:rgba(0,0,0,0.5)">
-        <div class="w-full h-full flex items-center justify-center rounded-l-lg">
+      <!-- 视频区：手机填满剩余高度；平板按 16:9 定高；桌面占满播放列 -->
+      <div class="relative bg-black w-full flex-1 min-h-0 sm:flex-none sm:aspect-video lg:flex-1 lg:aspect-auto">
+        <div class="absolute inset-0" id="playerBox"></div>
+        <!-- 平板/桌面：浮动关闭按钮（活动时显示，静止 3 秒隐藏） -->
+        <button x-show="showCloseBtn" x-transition.opacity @click="closePlayer()"
+          class="hidden sm:flex absolute top-3 right-3 z-20 p-2 rounded-full bg-black/50 backdrop-blur text-white hover:bg-black/70 transition-colors" title="关闭">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+        <!-- 桌面：侧栏开合把手 -->
+        <button @click="togglePlayerSidebar()"
+          class="hidden lg:flex absolute top-1/2 -translate-y-1/2 right-0 z-10 w-6 h-16 items-center justify-center rounded-l-lg transition-opacity"
+          :class="playerHover?'opacity-100':'opacity-0'"
+          style="background:rgba(0,0,0,0.5)">
           <svg x-show="showPlayerSidebar" class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
           <svg x-show="!showPlayerSidebar" class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-        </div>
-      </button>
+        </button>
+      </div>
 
-      <div class="sm:hidden border-t border-gray-200 dark:border-gray-800 p-3 bg-gray-50 dark:bg-gray-800/50">
-        <div class="flex gap-1.5 mb-2 overflow-x-auto scrollbar-hide pb-1">
+      <!-- 手机：源 + 剧集横向条 -->
+      <div class="sm:hidden shrink-0 border-t border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/60 px-2 py-2 space-y-1.5">
+        <div class="flex gap-1.5 overflow-x-auto scrollbar-hide">
           <template x-for="(g,i) in playGroups" :key="i">
             <button @click="selectPlaySource(i)" class="px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all flex-shrink-0"
               :class="i===playSrc?'bg-primary-600 text-white':'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200'"
@@ -685,29 +698,56 @@
           </template>
         </div>
       </div>
+
+      <!-- 平板：视频下方剧集网格 -->
+      <div class="hidden sm:flex lg:hidden shrink-0 flex-col max-h-[44vh] border-t border-gray-200 dark:border-gray-800">
+        <div class="shrink-0 px-3 py-2 flex items-center gap-2 border-b border-gray-100 dark:border-gray-800">
+          <div class="flex gap-1.5 overflow-x-auto scrollbar-hide flex-1 min-w-0">
+            <template x-for="(g,i) in playGroups" :key="i">
+              <button @click="selectPlaySource(i)" class="px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all flex-shrink-0"
+                :class="i===playSrc?'bg-primary-600 text-white':'bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300'"
+                x-text="g.sn"></button>
+            </template>
+          </div>
+          <button @click="prevEp()" class="shrink-0 px-3 py-1 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-xs font-medium transition-colors">上一集</button>
+          <button @click="nextEp()" class="shrink-0 px-3 py-1 rounded-lg bg-gradient-to-r from-primary-600 to-primary-500 text-white text-xs font-medium transition-shadow">下一集</button>
+        </div>
+        <div class="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-gray-500">排序:</span>
+            <button @click="toggleEpSort()" class="px-2 py-1 rounded text-xs font-medium transition-colors"
+              :class="epSortAsc?'bg-primary-100 dark:bg-primary-900/30 text-primary-600':'bg-gray-100 dark:bg-gray-800 text-gray-600'">
+              <span x-text="epSortAsc?'正序 ↓':'倒序 ↑'"></span>
+            </button>
+            <span class="text-xs text-gray-400 ml-auto" x-text="'共'+currentEps().length+'集'"></span>
+          </div>
+          <div class="grid grid-cols-6 gap-1.5">
+            <template x-for="(ep,i) in sortedEps()" :key="ep.n+i">
+              <button @click="playEpisode(ep)" class="py-1.5 rounded text-xs font-medium transition-all truncate"
+                :class="currentEps()[playEp]===ep?'bg-gradient-to-r from-primary-600 to-primary-500 text-white':'bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300'"
+                x-text="episodeLabel(ep)"></button>
+            </template>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <div x-show="showPlayerSidebar" class="hidden sm:flex w-72 lg:w-80 flex-col h-full min-h-0 border-l border-gray-200 dark:border-gray-800">
-      <div class="p-4 border-b border-gray-200 dark:border-gray-800">
-        <div class="flex items-start justify-between gap-2 mb-3">
-          <h3 class="font-bold text-base leading-tight line-clamp-2 flex-1" x-text="playerTitle"></h3>
-        </div>
-
-        <div class="flex gap-1.5 mb-3 flex-wrap">
+    <!-- 桌面：右侧剧集栏 -->
+    <div x-show="showPlayerSidebar" class="hidden lg:flex w-72 xl:w-80 shrink-0 flex-col min-h-0 border-l border-gray-200 dark:border-gray-800">
+      <div class="shrink-0 p-4 border-b border-gray-200 dark:border-gray-800 space-y-3">
+        <div class="flex gap-1.5 flex-wrap">
           <template x-for="(g,i) in playGroups" :key="i">
             <button @click="selectPlaySource(i)" class="px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all"
               :class="i===playSrc?'bg-primary-600 text-white':'bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'"
               x-text="g.sn"></button>
           </template>
         </div>
-
         <div class="flex items-center gap-1.5">
           <button @click="prevEp()" class="flex-1 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-sm font-medium transition-colors">上一集</button>
           <button @click="nextEp()" class="flex-1 py-1.5 rounded-lg bg-gradient-to-r from-primary-600 to-primary-500 text-white text-sm font-medium hover:shadow-lg transition-shadow">下一集</button>
         </div>
       </div>
-
-      <div class="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+      <div class="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
         <div class="flex items-center gap-2">
           <span class="text-xs text-gray-500">排序:</span>
           <button @click="toggleEpSort()" class="px-2 py-1 rounded text-xs font-medium transition-colors"
@@ -716,7 +756,6 @@
           </button>
           <span class="text-xs text-gray-400 ml-auto" x-text="'共'+currentEps().length+'集'"></span>
         </div>
-
         <div class="grid grid-cols-4 gap-1.5">
           <template x-for="(ep,i) in sortedEps()" :key="ep.n+i">
             <button @click="playEpisode(ep)" class="py-1.5 rounded text-xs font-medium transition-all truncate"
@@ -725,27 +764,10 @@
           </template>
         </div>
       </div>
-      <div class="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-2">
-          <div class="flex gap-2">
-            <button @click="favCurrentItem()" class="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors"
-              :class="isFavCurrent()?'bg-red-50 dark:bg-red-900/20 text-red-500':'bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'" title="收藏">
-              <svg class="w-4 h-4" :class="isFavCurrent()?'fill-red-500':''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
-            </button>
-            <button @click="downloadCurrent()" class="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors" title="下载">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-            </button>
-            <button @click="shareCurrent()" class="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors" title="分享">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
-            </button>
-            <button @click="showPlayerSettings=!showPlayerSettings" class="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors" title="设置">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-            </button>
-          </div>
-    
-      </div>
     </div>
 
-    <div x-show="showPlayerSettings " x-transition class="absolute right-2 sm:right-4 top-16 w-72 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 p-4 z-20 space-y-3 max-h-[70vh] overflow-y-auto">
+    <!-- 设置面板：手机底部抽屉 / 平板与桌面右侧浮层 -->
+    <div x-show="showPlayerSettings" x-transition class="fixed inset-x-0 bottom-0 z-30 w-full max-h-[72vh] overflow-y-auto bg-white dark:bg-gray-800 rounded-t-2xl shadow-2xl border-t border-gray-200 dark:border-gray-700 px-4 pt-4 pb-6 space-y-3 sm:absolute sm:inset-x-auto sm:bottom-3 sm:right-3 sm:top-12 sm:w-80 sm:max-h-none sm:rounded-2xl sm:border sm:pb-4">
       <div class="flex items-center justify-between">
         <h4 class="font-semibold text-sm">播放器设置</h4>
         <button @click="showPlayerSettings=false" class="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700">
@@ -769,57 +791,45 @@
         <div class="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-2">
           <label class="flex items-center justify-between text-sm cursor-pointer">
             <span>进度跳过(片头)</span>
-          <input type="checkbox" x-model="cfg.skipIntro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-        <div x-show="cfg.skipIntro" class="flex items-center gap-2 pl-4">
-          <input type="number" min="0" x-model.number="cfg.introTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
-          <span class="text-xs text-gray-500">秒</span>
-          <button @click="setIntroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
+            <input type="checkbox" x-model="cfg.skipIntro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+          </label>
+          <div x-show="cfg.skipIntro" class="flex items-center gap-2 pl-4">
+            <input type="number" min="0" x-model.number="cfg.introTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
+            <span class="text-xs text-gray-500">秒</span>
+            <button @click="setIntroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
+          </div>
         </div>
-        <div x-show="cfg.skipIntro" class="flex items-center gap-2 pl-4">
-          <input type="number" min="0" x-model.number="cfg.adSkipSegs" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
-          <span class="text-xs text-gray-500">片头广告分片（浏览器侧跳过，0=不跳）</span>
+        <div class="space-y-2">
+          <label class="flex items-center justify-between text-sm cursor-pointer">
+            <span>进度跳过(片尾)</span>
+            <input type="checkbox" x-model="cfg.skipOutro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+          </label>
+          <div x-show="cfg.skipOutro" class="flex items-center gap-2 pl-4">
+            <input type="number" min="0" x-model.number="cfg.outroTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
+            <span class="text-xs text-gray-500">秒</span>
+            <button @click="setOutroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
+          </div>
         </div>
-        <label class="flex items-center justify-between text-sm cursor-pointer">
-          <span>自动识别片头广告</span>
-          <input type="checkbox" x-model="cfg.autoAdSkip" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-        <label class="flex items-center justify-between text-sm cursor-pointer">
-          <span>分片走代理（修复无法播放）</span>
-          <input type="checkbox" x-model="cfg.proxySegs" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-        <p class="text-xs text-gray-400 pl-4 -mt-1">部分源分片不带跨域许可，浏览器直连会加载失败；其他播放器能播而本页不能时开启此项</p>
-      </div>
-      <div class="space-y-2">
-        <label class="flex items-center justify-between text-sm cursor-pointer">
-          <span>进度跳过(片尾)</span>
-          <input type="checkbox" x-model="cfg.skipOutro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-        <div x-show="cfg.skipOutro" class="flex items-center gap-2 pl-4">
-          <input type="number" min="0" x-model.number="cfg.outroTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
-          <span class="text-xs text-gray-500">秒</span>
-          <button @click="setOutroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
+        <div class="space-y-2">
+          <label class="flex items-center justify-between text-sm cursor-pointer">
+            <span>自动连播</span>
+            <input type="checkbox" x-model="cfg.autoNext" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+          </label>
+        </div>
+        <div class="space-y-2" x-show="sniffedUrl">
+          <div class="text-xs text-gray-500 bg-gray-50 dark:bg-gray-700 rounded p-2 break-all">
+            <span class="font-medium">嗅探结果:</span> <span x-text="sniffedUrlType"></span><br>
+            <span class="font-medium">地址:</span> <span class="text-primary-600 dark:text-primary-400" x-text="sniffedUrl"></span>
+          </div>
+          <button @click="playSniffedUrl()" class="w-full py-2 px-3 rounded-lg text-sm font-medium bg-green-100 dark:bg-green-900/30 text-green-600 hover:bg-green-200 dark:hover:bg-green-900/50 transition-colors">
+            播放嗅探地址
+          </button>
         </div>
       </div>
-      <div class="space-y-2">
-        <label class="flex items-center justify-between text-sm cursor-pointer">
-          <span>自动连播</span>
-          <input type="checkbox" x-model="cfg.autoNext" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-      </div>
-      <div class="space-y-2" x-show="sniffedUrl">
-        <div class="text-xs text-gray-500 bg-gray-50 dark:bg-gray-700 rounded p-2 break-all">
-          <span class="font-medium">嗅探结果:</span> <span x-text="sniffedUrlType"></span><br>
-          <span class="font-medium">地址:</span> <span class="text-primary-600 dark:text-primary-400" x-text="sniffedUrl"></span>
-        </div>
-        <button @click="playSniffedUrl()" class="w-full py-2 px-3 rounded-lg text-sm font-medium bg-green-100 dark:bg-green-900/30 text-green-600 hover:bg-green-200 dark:hover:bg-green-900/50 transition-colors">
-          播放嗅探地址
-        </button>
-      </div>
-
     </div>
   </div>
 </div>
+
 
 <script src="app.js"></script>
 </body>

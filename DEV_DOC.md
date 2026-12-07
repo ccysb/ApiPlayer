@@ -54,20 +54,19 @@ API 代理接口，用于跨域请求 CMS 数据。
 }
 ```
 
-### `GET /?m3u8=<url>&skip=<n>`
+### `GET /?m3u8=<url>`
 
-m3u8 流媒体代理，支持相对路径补全和广告过滤。
+m3u8 流媒体代理，供外部播放器直接使用（页面内播放为直连，不走此路由）。
 
 **参数：**
 
 - `m3u8` (required) - m3u8 地址（URL 编码）
-- `skip` (optional) - 跳过前 n 段 TS 切片，默认 1
 
 **功能：**
 
 1. 自动检测 master playlist (`#EXT-X-STREAM-INF`) 并解析子流
 2. 补全相对路径的 TS 文件地址
-3. 跳过广告切片（基于 TS 段数量）
+3. `#EXT-X-KEY` / `#EXT-X-MAP` 的 URI 改写为同源 `/?u=` 代理（绕过密钥服务器的跨域与防盗链限制）
 4. 添加 CORS 头支持跨域播放
 
 **错误响应：**
@@ -195,7 +194,7 @@ _observer: null        // IntersectionObserver 实例
 | `renderPlayer()`       | 渲染播放器（根据配置选择内核）      |
 | `renderNativePlayer()` | 原生 video 标签 + hls.js |
 | `renderArtPlayer()`    | ArtPlayer 播放器        |
-| `processPlayUrl()`     | 处理播放地址（广告过滤）         |
+| `sniffMediaUrl()`      | 嗅探网页/接口中的真实播放地址     |
 | `isWebPlayerUrl()`     | 检测是否为网页嵌入地址          |
 | `prevEp() / nextEp()`  | 上一集/下一集              |
 | `sortedEps()`          | 获取排序后的集数列表           |
@@ -396,4 +395,4 @@ GET /parse/https://example.com/page.html
 }
 ```
 
-m3u8 改写代理（`/?m3u8=<url>&skip=N`）会补全相对路径并跳过前 N 段切片，用于规避片头广告。
+m3u8 改写代理（`/?m3u8=<url>`）会补全相对路径，并把 AES 密钥 / fMP4 初始化段 URI 改写为同源 `/?u=` 代理转发。页面内播放采用直连地址，不经过该代理。

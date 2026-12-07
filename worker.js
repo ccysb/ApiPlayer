@@ -71,7 +71,7 @@ function extractVideoFromJson(data) {
     return null;
 }
 
-async function handleM3u8Proxy(rawUrl, skip = 0, debug = false, origin = '', px = false, auto = false) {
+async function handleM3u8Proxy(rawUrl, debug = false, origin = '') {
     let target = decodeURIComponent(rawUrl);
     if (!target.startsWith('http')) target = 'https:' + target;
     const base = target.substring(0, target.lastIndexOf('/') + 1);
@@ -147,43 +147,13 @@ async function handleM3u8Proxy(rawUrl, skip = 0, debug = false, origin = '', px 
             });
         }
         if (!t || t.startsWith('#')) return line;
-        // 分片：先绝对化；px=1 时改写为同源代理——分片 CDN 不带 CORS 头时浏览器 XHR 无法加载
-        // （原生播放器无 CORS 限制所以能播），ref 同样转发 m3u8 地址过分片防盗链
-        let abs = t;
-        if (!t.startsWith('http')) {
-            try { abs = new URL(t, m3u8Base).href; } catch (e) { return line; }
-        }
-        if (px) return '/?u=' + encodeURIComponent(abs) + '&ref=' + encodeURIComponent(m3u8Base);
-        return abs;
+        try { return new URL(t, m3u8Base).href; } catch (e) { return line; }
     }).join('\n');
 
-    // auto=1：先按 DISCONTINUITY 区块自动识别片头广告，与手动 skip 叠加（先跳广告、再由播放器做片头定位）
-    let totalSkip = skip;
-    if (auto) {
-        const autoSegs = detectLeadingAdSegs(text);
-        if (autoSegs > 0) {
-            stats.autoSkipped = autoSegs;
-            totalSkip += autoSegs;
-        }
-    }
-
-    if (totalSkip > 0) {
-        // 旧实现是硬删分片 URL 行（保留 EXTINF 悬空标签），会破坏加密流的序列号/KEY 结构导致无法播放；
-        // 现统一走 stripLeadingSegments：成对删除 + 修正 MEDIA-SEQUENCE
-        const before = text.split('\n').filter(line => {
-            const t = line.trim();
-            return t && !t.startsWith('#') && (t.includes('.ts') || t.includes('.m4s'));
-        }).length;
-        text = stripLeadingSegments(text, totalSkip);
-        stats.segments = before;
-        stats.skipped = Math.min(totalSkip, before);
-    } else {
-        // skip=0 时同样统计分片数，保证汇总信息准确（不额外输出日志）
-        stats.segments = text.split('\n').filter(line => {
-            const t = line.trim();
-            return t && !t.startsWith('#') && (t.includes('.ts') || t.includes('.m4s'));
-        }).length;
-    }
+    stats.segments = text.split('\n').filter(line => {
+        const t = line.trim();
+        return t && !t.startsWith('#') && (t.includes('.ts') || t.includes('.m4s'));
+    }).length;
 
     // 每次代理只输出一条汇总（默认静默，MEDIA_DEBUG/请求 debug=1 时可见），不再逐分片刷屏
     logDebug('summary', JSON.stringify({ url: target, ...stats }));
@@ -980,10 +950,6 @@ const HTML = `<!DOCTYPE html>
               <input type="number" min="0" x-model.number="editingSource.introTime" class="w-14 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
               <span class="text-xs text-gray-500">秒</span>
             </div>
-            <div class="flex items-center gap-1">
-              <input type="number" min="0" x-model.number="editingSource.adSkipSegs" class="w-12 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
-              <span class="text-xs text-gray-500">广告分片</span>
-            </div>
           </div>
           <div class="flex items-center gap-4 mb-3">
             <label class="flex items-center gap-1.5 text-sm cursor-pointer">
@@ -1022,36 +988,53 @@ const HTML = `<!DOCTYPE html>
   </div>
 </div>
 
-<div x-show="showPlayer" x-transition class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center" @click.self="closePlayer()">
-  <div class="bg-white dark:bg-gray-900 w-full max-w-8xl overflow-hidden h-screen flex flex-col sm:flex-row relative" @click.stop>
-    <div class="flex-1 flex flex-col min-w-0 relative" @mouseenter="playerHover=true" @mouseleave="playerHover=false" @mousemove="touchPlayerUI()" @touchstart.passive="touchPlayerUI()">
-      <div class="p-3 border-b border-gray-200 dark:border-gray-800 flex items-center gap-2 sm:hidden">
-        <h3 class="font-bold text-sm truncate" x-text="playerTitle"></h3>
-        <button @click="closePlayer()" class="ml-auto p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+<div x-show="showPlayer" x-transition class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-stretch sm:items-center justify-center sm:p-4 lg:p-6" @click.self="closePlayer()">
+  <div class="relative bg-white dark:bg-gray-900 w-full h-full sm:h-auto sm:max-h-[92vh] sm:w-[min(96vw,900px)] sm:rounded-2xl sm:shadow-2xl lg:h-[min(88vh,780px)] lg:w-[min(96vw,1180px)] flex flex-col lg:flex-row overflow-hidden" @click.stop>
+
+    <!-- 播放列 -->
+    <div class="flex-1 flex flex-col min-w-0 min-h-0 relative" @mouseenter="playerHover=true" @mouseleave="playerHover=false" @mousemove="touchPlayerUI()" @touchstart.passive="touchPlayerUI()">
+
+      <!-- 顶栏：标题 + 操作（收藏/下载/分享/设置）+ 手机端关闭 -->
+      <div class="shrink-0 flex items-center gap-0.5 sm:gap-1 px-2 sm:px-3 py-1.5 sm:py-2 border-b border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
+        <h3 class="font-bold text-sm truncate flex-1 min-w-0 pr-1" x-text="playerTitle"></h3>
+        <button @click="favCurrentItem()" class="shrink-0 p-1.5 sm:p-2 rounded-lg transition-colors" :class="isFavCurrent()?'text-red-500 bg-red-50 dark:bg-red-900/20':'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'" title="收藏">
+          <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" :class="isFavCurrent()?'fill-red-500':''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
+        </button>
+        <button @click="downloadCurrent()" class="shrink-0 p-1.5 sm:p-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" title="下载">
+          <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+        </button>
+        <button @click="shareCurrent()" class="shrink-0 p-1.5 sm:p-2 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" title="分享">
+          <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
+        </button>
+        <button @click="showPlayerSettings=!showPlayerSettings" class="shrink-0 p-1.5 sm:p-2 rounded-lg transition-colors" :class="showPlayerSettings?'bg-primary-100 dark:bg-primary-900/30 text-primary-600':'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'" title="设置">
+          <svg class="w-[18px] h-[18px] sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        </button>
+        <button @click="closePlayer()" class="sm:hidden shrink-0 p-1.5 rounded-lg text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" title="关闭">
+          <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
         </button>
       </div>
 
-      <div class="bg-black relative flex-1 min-h-0" id="playerBox"></div>
-
-      <!-- 浮动关闭按钮：位于播放器窗口右上角，鼠标/触摸活动时显示，静止 3 秒自动隐藏 -->
-      <button x-show="showCloseBtn" x-transition.opacity @click="closePlayer()"
-        class="absolute top-3 right-3 z-20 p-2 rounded-full bg-black/50 backdrop-blur text-white hover:bg-black/70 transition-colors" title="关闭">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
-      </button>
-
-      <button @click="togglePlayerSidebar()"
-        class="hidden sm:block absolute top-1/2 -translate-y-1/2 z-10 w-6 h-16 items-center justify-center transition-all opacity-0 hover:opacity-100"
-        :class="playerHover?'opacity-100':'opacity-0'"
-        style="right: 0;background:rgba(0,0,0,0.5)">
-        <div class="w-full h-full flex items-center justify-center rounded-l-lg">
+      <!-- 视频区：手机填满剩余高度；平板按 16:9 定高；桌面占满播放列 -->
+      <div class="relative bg-black w-full flex-1 min-h-0 sm:flex-none sm:aspect-video lg:flex-1 lg:aspect-auto">
+        <div class="absolute inset-0" id="playerBox"></div>
+        <!-- 平板/桌面：浮动关闭按钮（活动时显示，静止 3 秒隐藏） -->
+        <button x-show="showCloseBtn" x-transition.opacity @click="closePlayer()"
+          class="hidden sm:flex absolute top-3 right-3 z-20 p-2 rounded-full bg-black/50 backdrop-blur text-white hover:bg-black/70 transition-colors" title="关闭">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+        <!-- 桌面：侧栏开合把手 -->
+        <button @click="togglePlayerSidebar()"
+          class="hidden lg:flex absolute top-1/2 -translate-y-1/2 right-0 z-10 w-6 h-16 items-center justify-center rounded-l-lg transition-opacity"
+          :class="playerHover?'opacity-100':'opacity-0'"
+          style="background:rgba(0,0,0,0.5)">
           <svg x-show="showPlayerSidebar" class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
           <svg x-show="!showPlayerSidebar" class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
-        </div>
-      </button>
+        </button>
+      </div>
 
-      <div class="sm:hidden border-t border-gray-200 dark:border-gray-800 p-3 bg-gray-50 dark:bg-gray-800/50">
-        <div class="flex gap-1.5 mb-2 overflow-x-auto scrollbar-hide pb-1">
+      <!-- 手机：源 + 剧集横向条 -->
+      <div class="sm:hidden shrink-0 border-t border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/60 px-2 py-2 space-y-1.5">
+        <div class="flex gap-1.5 overflow-x-auto scrollbar-hide">
           <template x-for="(g,i) in playGroups" :key="i">
             <button @click="selectPlaySource(i)" class="px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all flex-shrink-0"
               :class="i===playSrc?'bg-primary-600 text-white':'bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200'"
@@ -1066,29 +1049,56 @@ const HTML = `<!DOCTYPE html>
           </template>
         </div>
       </div>
+
+      <!-- 平板：视频下方剧集网格 -->
+      <div class="hidden sm:flex lg:hidden shrink-0 flex-col max-h-[44vh] border-t border-gray-200 dark:border-gray-800">
+        <div class="shrink-0 px-3 py-2 flex items-center gap-2 border-b border-gray-100 dark:border-gray-800">
+          <div class="flex gap-1.5 overflow-x-auto scrollbar-hide flex-1 min-w-0">
+            <template x-for="(g,i) in playGroups" :key="i">
+              <button @click="selectPlaySource(i)" class="px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all flex-shrink-0"
+                :class="i===playSrc?'bg-primary-600 text-white':'bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300'"
+                x-text="g.sn"></button>
+            </template>
+          </div>
+          <button @click="prevEp()" class="shrink-0 px-3 py-1 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-xs font-medium transition-colors">上一集</button>
+          <button @click="nextEp()" class="shrink-0 px-3 py-1 rounded-lg bg-gradient-to-r from-primary-600 to-primary-500 text-white text-xs font-medium transition-shadow">下一集</button>
+        </div>
+        <div class="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-gray-500">排序:</span>
+            <button @click="toggleEpSort()" class="px-2 py-1 rounded text-xs font-medium transition-colors"
+              :class="epSortAsc?'bg-primary-100 dark:bg-primary-900/30 text-primary-600':'bg-gray-100 dark:bg-gray-800 text-gray-600'">
+              <span x-text="epSortAsc?'正序 ↓':'倒序 ↑'"></span>
+            </button>
+            <span class="text-xs text-gray-400 ml-auto" x-text="'共'+currentEps().length+'集'"></span>
+          </div>
+          <div class="grid grid-cols-6 gap-1.5">
+            <template x-for="(ep,i) in sortedEps()" :key="ep.n+i">
+              <button @click="playEpisode(ep)" class="py-1.5 rounded text-xs font-medium transition-all truncate"
+                :class="currentEps()[playEp]===ep?'bg-gradient-to-r from-primary-600 to-primary-500 text-white':'bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300'"
+                x-text="episodeLabel(ep)"></button>
+            </template>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <div x-show="showPlayerSidebar" class="hidden sm:flex w-72 lg:w-80 flex-col h-full min-h-0 border-l border-gray-200 dark:border-gray-800">
-      <div class="p-4 border-b border-gray-200 dark:border-gray-800">
-        <div class="flex items-start justify-between gap-2 mb-3">
-          <h3 class="font-bold text-base leading-tight line-clamp-2 flex-1" x-text="playerTitle"></h3>
-        </div>
-
-        <div class="flex gap-1.5 mb-3 flex-wrap">
+    <!-- 桌面：右侧剧集栏 -->
+    <div x-show="showPlayerSidebar" class="hidden lg:flex w-72 xl:w-80 shrink-0 flex-col min-h-0 border-l border-gray-200 dark:border-gray-800">
+      <div class="shrink-0 p-4 border-b border-gray-200 dark:border-gray-800 space-y-3">
+        <div class="flex gap-1.5 flex-wrap">
           <template x-for="(g,i) in playGroups" :key="i">
             <button @click="selectPlaySource(i)" class="px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all"
               :class="i===playSrc?'bg-primary-600 text-white':'bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'"
               x-text="g.sn"></button>
           </template>
         </div>
-
         <div class="flex items-center gap-1.5">
           <button @click="prevEp()" class="flex-1 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-sm font-medium transition-colors">上一集</button>
           <button @click="nextEp()" class="flex-1 py-1.5 rounded-lg bg-gradient-to-r from-primary-600 to-primary-500 text-white text-sm font-medium hover:shadow-lg transition-shadow">下一集</button>
         </div>
       </div>
-
-      <div class="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+      <div class="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
         <div class="flex items-center gap-2">
           <span class="text-xs text-gray-500">排序:</span>
           <button @click="toggleEpSort()" class="px-2 py-1 rounded text-xs font-medium transition-colors"
@@ -1097,7 +1107,6 @@ const HTML = `<!DOCTYPE html>
           </button>
           <span class="text-xs text-gray-400 ml-auto" x-text="'共'+currentEps().length+'集'"></span>
         </div>
-
         <div class="grid grid-cols-4 gap-1.5">
           <template x-for="(ep,i) in sortedEps()" :key="ep.n+i">
             <button @click="playEpisode(ep)" class="py-1.5 rounded text-xs font-medium transition-all truncate"
@@ -1106,27 +1115,10 @@ const HTML = `<!DOCTYPE html>
           </template>
         </div>
       </div>
-      <div class="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-2">
-          <div class="flex gap-2">
-            <button @click="favCurrentItem()" class="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors"
-              :class="isFavCurrent()?'bg-red-50 dark:bg-red-900/20 text-red-500':'bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700'" title="收藏">
-              <svg class="w-4 h-4" :class="isFavCurrent()?'fill-red-500':''" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
-            </button>
-            <button @click="downloadCurrent()" class="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors" title="下载">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-            </button>
-            <button @click="shareCurrent()" class="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors" title="分享">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"/></svg>
-            </button>
-            <button @click="showPlayerSettings=!showPlayerSettings" class="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg text-sm font-medium bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors" title="设置">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-            </button>
-          </div>
-    
-      </div>
     </div>
 
-    <div x-show="showPlayerSettings " x-transition class="absolute right-2 sm:right-4 top-16 w-72 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 p-4 z-20 space-y-3 max-h-[70vh] overflow-y-auto">
+    <!-- 设置面板：手机底部抽屉 / 平板与桌面右侧浮层 -->
+    <div x-show="showPlayerSettings" x-transition class="fixed inset-x-0 bottom-0 z-30 w-full max-h-[72vh] overflow-y-auto bg-white dark:bg-gray-800 rounded-t-2xl shadow-2xl border-t border-gray-200 dark:border-gray-700 px-4 pt-4 pb-6 space-y-3 sm:absolute sm:inset-x-auto sm:bottom-3 sm:right-3 sm:top-12 sm:w-80 sm:max-h-none sm:rounded-2xl sm:border sm:pb-4">
       <div class="flex items-center justify-between">
         <h4 class="font-semibold text-sm">播放器设置</h4>
         <button @click="showPlayerSettings=false" class="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700">
@@ -1150,57 +1142,45 @@ const HTML = `<!DOCTYPE html>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-2">
           <label class="flex items-center justify-between text-sm cursor-pointer">
             <span>进度跳过(片头)</span>
-          <input type="checkbox" x-model="cfg.skipIntro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-        <div x-show="cfg.skipIntro" class="flex items-center gap-2 pl-4">
-          <input type="number" min="0" x-model.number="cfg.introTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
-          <span class="text-xs text-gray-500">秒</span>
-          <button @click="setIntroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
+            <input type="checkbox" x-model="cfg.skipIntro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+          </label>
+          <div x-show="cfg.skipIntro" class="flex items-center gap-2 pl-4">
+            <input type="number" min="0" x-model.number="cfg.introTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
+            <span class="text-xs text-gray-500">秒</span>
+            <button @click="setIntroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
+          </div>
         </div>
-        <div x-show="cfg.skipIntro" class="flex items-center gap-2 pl-4">
-          <input type="number" min="0" x-model.number="cfg.adSkipSegs" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
-          <span class="text-xs text-gray-500">片头广告分片（浏览器侧跳过，0=不跳）</span>
+        <div class="space-y-2">
+          <label class="flex items-center justify-between text-sm cursor-pointer">
+            <span>进度跳过(片尾)</span>
+            <input type="checkbox" x-model="cfg.skipOutro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+          </label>
+          <div x-show="cfg.skipOutro" class="flex items-center gap-2 pl-4">
+            <input type="number" min="0" x-model.number="cfg.outroTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
+            <span class="text-xs text-gray-500">秒</span>
+            <button @click="setOutroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
+          </div>
         </div>
-        <label class="flex items-center justify-between text-sm cursor-pointer">
-          <span>自动识别片头广告</span>
-          <input type="checkbox" x-model="cfg.autoAdSkip" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-        <label class="flex items-center justify-between text-sm cursor-pointer">
-          <span>分片走代理（修复无法播放）</span>
-          <input type="checkbox" x-model="cfg.proxySegs" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-        <p class="text-xs text-gray-400 pl-4 -mt-1">部分源分片不带跨域许可，浏览器直连会加载失败；其他播放器能播而本页不能时开启此项</p>
-      </div>
-      <div class="space-y-2">
-        <label class="flex items-center justify-between text-sm cursor-pointer">
-          <span>进度跳过(片尾)</span>
-          <input type="checkbox" x-model="cfg.skipOutro" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-        <div x-show="cfg.skipOutro" class="flex items-center gap-2 pl-4">
-          <input type="number" min="0" x-model.number="cfg.outroTime" @change="saveCfg()" class="w-16 px-2 py-1 rounded bg-gray-100 dark:bg-gray-700 text-xs text-center">
-          <span class="text-xs text-gray-500">秒</span>
-          <button @click="setOutroTimeFromPlayer()" class="px-2 py-1 rounded bg-primary-100 dark:bg-primary-900/30 text-primary-600 text-xs font-medium">获取当前</button>
+        <div class="space-y-2">
+          <label class="flex items-center justify-between text-sm cursor-pointer">
+            <span>自动连播</span>
+            <input type="checkbox" x-model="cfg.autoNext" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
+          </label>
+        </div>
+        <div class="space-y-2" x-show="sniffedUrl">
+          <div class="text-xs text-gray-500 bg-gray-50 dark:bg-gray-700 rounded p-2 break-all">
+            <span class="font-medium">嗅探结果:</span> <span x-text="sniffedUrlType"></span><br>
+            <span class="font-medium">地址:</span> <span class="text-primary-600 dark:text-primary-400" x-text="sniffedUrl"></span>
+          </div>
+          <button @click="playSniffedUrl()" class="w-full py-2 px-3 rounded-lg text-sm font-medium bg-green-100 dark:bg-green-900/30 text-green-600 hover:bg-green-200 dark:hover:bg-green-900/50 transition-colors">
+            播放嗅探地址
+          </button>
         </div>
       </div>
-      <div class="space-y-2">
-        <label class="flex items-center justify-between text-sm cursor-pointer">
-          <span>自动连播</span>
-          <input type="checkbox" x-model="cfg.autoNext" @change="saveCfg()" class="w-4 h-4 rounded text-primary-600">
-        </label>
-      </div>
-      <div class="space-y-2" x-show="sniffedUrl">
-        <div class="text-xs text-gray-500 bg-gray-50 dark:bg-gray-700 rounded p-2 break-all">
-          <span class="font-medium">嗅探结果:</span> <span x-text="sniffedUrlType"></span><br>
-          <span class="font-medium">地址:</span> <span class="text-primary-600 dark:text-primary-400" x-text="sniffedUrl"></span>
-        </div>
-        <button @click="playSniffedUrl()" class="w-full py-2 px-3 rounded-lg text-sm font-medium bg-green-100 dark:bg-green-900/30 text-green-600 hover:bg-green-200 dark:hover:bg-green-900/50 transition-colors">
-          播放嗅探地址
-        </button>
-      </div>
-
     </div>
   </div>
 </div>
+
 
 <script>
 const GIST_FILENAME = 'api-player-sync.json';
@@ -1209,7 +1189,7 @@ function app() {// 应用函数
         placeholderImg: 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMzAwIiBoZWlnaHQ9IjQ1MCIgZmlsbD0iI2U1ZTdlYiIvPjwvc3ZnPg==',
         sources: JSON.parse(localStorage.getItem('cms_src') || '[]'),
         cfg: JSON.parse(localStorage.getItem('cms_cfg') ||
-            '{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"autoAdSkip":true,"proxySegs":true,"listLayout":"poster","cardWall":false,"cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}'
+            '{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"listLayout":"poster","cardWall":false,"cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}'
         ),
         currentUrlType: 'unknown',
         sniffedUrl: null,
@@ -1280,7 +1260,7 @@ function app() {// 应用函数
             // 浏览器扩展没有同源服务端，改用直连模式（扩展 host_permissions 允许跨域请求）
             this.directMode = this.isExtensionContext();
             // 合并默认 cfg，兼容旧版本 localStorage 缺失字段
-            const def = JSON.parse('{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"adSkipSegs":0,"autoAdSkip":true,"proxySegs":true,"listLayout":"poster","cardWall":false,"apiProxy":"","cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}');
+            const def = JSON.parse('{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"listLayout":"poster","cardWall":false,"apiProxy":"","cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}');
             this.cfg = Object.assign({}, def, this.cfg);
             this.cfg.cardTags = Object.assign({}, def.cardTags, this.cfg.cardTags || {});
             // 旧版本配置迁移：无限滚动开关是分页模式的唯一来源，cardWall 默认关闭
@@ -1979,7 +1959,6 @@ function app() {// 应用函数
                 url: '',
                 skipIntro: false,
                 introTime: 0,
-                adSkipSegs: 0,
                 skipOutro: false,
                 outroTime: 0,
                 blacklist: ''
@@ -1989,7 +1968,7 @@ function app() {// 应用函数
         editSource(i) {// 编辑源
             this.editingIdx = i;
             this.editingSource = {
-                skipIntro: false, introTime: 0, adSkipSegs: 0, skipOutro: false, outroTime: 0, blacklist: '',
+                skipIntro: false, introTime: 0, skipOutro: false, outroTime: 0, blacklist: '',
                 ...this.sources[i]
             };
             this.showSourceEdit = true;
@@ -2289,16 +2268,6 @@ function app() {// 应用函数
             this.currentUrlType = 'unknown';
             return 'unknown';
         },
-        toM3u8ProxyUrl(u) {// m3u8 走服务端代理改写：分片绝对化 + AES 密钥/初始化段代理转发，解决跨域密钥被 CORS/防盗链拒绝
-            if (this.directMode) return u; // 扩展直连无代理服务，保持原地址
-            const base = String(this.cfg.apiProxy || '').trim().replace(/\\/+$/, '');
-            let q = '/?m3u8=' + encodeURIComponent(u) + '&skip=0';
-            // px=1：分片也走同源代理，修复分片 CDN 不带 CORS 头导致浏览器无法加载（原生播放器无此限制）
-            if (this.cfg.proxySegs !== false) q += '&px=1';
-            // auto=1：服务端按 DISCONTINUITY 区块自动识别片头广告并删除
-            if (this.cfg.autoAdSkip !== false) q += '&auto=1';
-            return (base || '') + q;
-        },
         rebuildM3u8Url() {// 重建构建m3u8播放地址
             const eps = this.currentEps();
             if (!eps[this.playEp]) return;
@@ -2348,10 +2317,9 @@ function app() {// 应用函数
         },
         renderPlayerWithUrl(url) {// 渲染播放器
             this._playToken++; // 作废仍在等待中的异步嗅探结果
-            if (url && url.includes('.m3u8')) url = this.toM3u8ProxyUrl(url);
             const box = document.getElementById('playerBox');
             this.destroyPlayers();
-            box.innerHTML = '<div class="sm:absolute inset-0 flex items-center justify-center"><div class="w-full h-full" id="playerMount"></div></div>';
+            box.innerHTML = '<div class="w-full h-full"><div class="w-full h-full" id="playerMount"></div></div>';
             this.isWebPlayer = false;
             if (this.cfg.playerType === 'art') {
                 this.renderArtPlayer(url, box);
@@ -2401,21 +2369,19 @@ function app() {// 应用函数
         },
         getActiveSkipSettings() {// 取当前激活源的跳过设置，覆盖全局 cfg（用于本次播放）
             const src = this.getActiveSource();
-            if (src && (src.skipIntro || src.skipOutro || Number(src.adSkipSegs) > 0)) {
+            if (src && (src.skipIntro || src.skipOutro)) {
                 return {
                     skipIntro: !!src.skipIntro,
                     introTime: Number(src.introTime) || 0,
                     skipOutro: !!src.skipOutro,
-                    outroTime: Number(src.outroTime) || 0,
-                    adSkipSegs: Math.max(0, Number(src.adSkipSegs) || 0)
+                    outroTime: Number(src.outroTime) || 0
                 };
             }
             return {
                 skipIntro: this.cfg.skipIntro,
                 introTime: this.cfg.introTime,
                 skipOutro: this.cfg.skipOutro,
-                outroTime: this.cfg.outroTime,
-                adSkipSegs: Math.max(0, Number(this.cfg.adSkipSegs) || 0)
+                outroTime: this.cfg.outroTime
             };
         },
         async renderPlayer() {// 渲染播放器
@@ -2452,10 +2418,9 @@ function app() {// 应用函数
             }
             if (token !== this._playToken || !this.showPlayer) return;
             let url = playUrl;
-            if (url && url.includes('.m3u8')) url = this.toM3u8ProxyUrl(url);
             const box = document.getElementById('playerBox');
             this.destroyPlayers();
-            box.innerHTML = '<div class="sm:absolute inset-0 flex items-center justify-center"><div class="w-full h-full" id="playerMount"></div></div>';
+            box.innerHTML = '<div class="w-full h-full"><div class="w-full h-full" id="playerMount"></div></div>';
             if (this.currentUrlType === 'webpage' || this.currentUrlType === 'iframe' || this.currentUrlType === 'unknown') {
                 if (this.sniffedUrlType === 'original' || !this.sniffedUrl) {
                     this.isWebPlayer = true;
@@ -2495,7 +2460,7 @@ function app() {// 应用函数
                 let startPos = -1;
                 if (hasHis) startPos = h.last_time;
                 else if (wantIntro) startPos = this._skip.introTime;
-                this._hls = this.createHls(startPos, this._skip.adSkipSegs, this.cfg.autoAdSkip !== false);
+                this._hls = this.createHls(startPos);
                 this._hls.loadSource(url);
                 this._hls.attachMedia(v);
             } else {
@@ -2563,7 +2528,7 @@ function app() {// 应用函数
                             let startPos = -1;
                             if (h && h.last_source_index === this.playSrc && h.last_episode_index === this.playEp && h.last_time > 0) startPos = h.last_time;
                             else if (this._skip.skipIntro && this._skip.introTime > 0) startPos = this._skip.introTime;
-                            this._hls = this.createHls(startPos, this._skip.adSkipSegs, this.cfg.autoAdSkip !== false);
+                            this._hls = this.createHls(startPos);
                             this._hls.loadSource(m3u8Url);
                             this._hls.attachMedia(video);
                         } else {
@@ -2651,7 +2616,7 @@ function app() {// 应用函数
             }
             document.body.removeChild(ta);
         },
-        createHls(startPos, skipSegs, autoAd) {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
+        createHls(startPos) {// 统一创建 Hls：关闭逐分片调试日志，避免每个 .ts 分片打印一条刷屏
             // hls.js 默认 debug:false，但显式声明并在 logger 层拦截，防止版本默认值变化或误开导致刷屏。
             // log/info（含逐分片加载信息）默认静默；warn/error 保留，但做节流避免错误风暴刷屏。
             const self = this;
@@ -2674,27 +2639,6 @@ function app() {// 应用函数
             // 起播定位（跳过片头/历史进度）：hls 内部会把 startPosition clamp 到有效分片区间，
             // 且直接从目标分片开始加载，避免起播后 seek 跨加密切换区产生竞态
             if (startPos > 0) cfg.startPosition = startPos;
-            // 片头广告分片跳过：浏览器侧 manifest loader 成对删除分片（服务端 skip=N 硬删会破坏加密流结构）
-            // autoAd：先按 DISCONTINUITY 区块自动识别片头广告，再叠加手动 adSkipSegs（先跳广告、后做片头定位）
-            if ((skipSegs > 0 || autoAd) && typeof stripLeadingSegments === 'function') {
-                const BaseLoader = Hls.DefaultConfig.loader;
-                cfg.loader = class SkipAdsLoader extends BaseLoader {
-                    load(context, config, callbacks) {
-                        const origOnSuccess = callbacks.onSuccess;
-                        callbacks.onSuccess = function (response, stats, ctx, networkDetails) {
-                            try {
-                                if (typeof response.data === 'string' && response.data.indexOf('#EXTINF') >= 0) {
-                                    let segs = skipSegs > 0 ? skipSegs : 0;
-                                    if (autoAd && typeof detectLeadingAdSegs === 'function') segs += detectLeadingAdSegs(response.data);
-                                    if (segs > 0) response.data = stripLeadingSegments(response.data, segs);
-                                }
-                            } catch (e) {}
-                            origOnSuccess(response, stats, ctx, networkDetails);
-                        };
-                        super.load(context, config, callbacks);
-                    }
-                };
-            }
             const hls = new Hls(cfg);
             // 跳过片头 seek 等场景可能触发 fatal 错误（媒体缓冲异常 / 分片已滚出播放列表），
             // 不处理会直接卡死无法播放：按错误类型自动恢复
@@ -2832,17 +2776,12 @@ export default {
         //  直接返回u参数
         if (url.searchParams.has('u')) return proxy(req);
         //  m3u8代理
-        if (url.searchParams.has('m3u8')) {// 处理m3u8地址
+        if (url.searchParams.has('m3u8')) {// 处理m3u8地址（独立代理能力，供外部播放器直接使用）
             const m3u8Url = url.searchParams.get('m3u8');
-            // 默认不跳分片（外部播放器直接访问时保持清单完整）；跳过逻辑由前端/显式参数控制
-            const skip = Math.max(0, parseInt(url.searchParams.get('skip') || '0', 10) || 0);
-            // px=1 分片走同源代理（修复分片 CDN 无 CORS 头）；auto=1 自动识别片头广告区块
-            const px = url.searchParams.has('px');
-            const auto = url.searchParams.has('auto');
             // 逐条日志按需开启：请求参数 debug=1 或环境变量 DEBUG_MEDIA=1
             const debug = MEDIA_DEBUG || url.searchParams.has('debug') || !!(env && env.DEBUG_MEDIA);
             try {
-                let text = await handleM3u8Proxy(m3u8Url, skip, debug, url.origin, px, auto);
+                let text = await handleM3u8Proxy(m3u8Url, debug, url.origin);
                 return new Response(text, {
                     headers: {
                         'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
@@ -2871,89 +2810,6 @@ export default {
 };
 function safeDecode(s) {// 安全解码，失败时返回原值
     try { return decodeURIComponent(s); } catch { return s; }
-}
-function detectLeadingAdSegs(manifestText, maxAdSecs) {// 简单片头广告识别：以 #EXT-X-DISCONTINUITY 分块，VOD 清单中首块时长小于阈值且后续仍有分片时，判定首块为片头广告，返回其分片数
-    const limit = Number(maxAdSecs) > 0 ? Number(maxAdSecs) : 90;
-    if (typeof manifestText !== 'string') return 0;
-    // 仅对 VOD（含 ENDLIST）识别：直播窗口流首块可能是正在播放的内容，误删会导致黑屏
-    if (manifestText.indexOf('#EXT-X-ENDLIST') < 0) return 0;
-    // 无加密切换/拼接边界则没有识别依据，不做任何删除
-    if (manifestText.indexOf('#EXT-X-DISCONTINUITY') < 0) return 0;
-    const lines = manifestText.split('\n');
-    let blockDur = 0, blockSegs = 0, firstBlockDone = false, hasMoreAfter = false;
-    let pendingInf = 0;
-    for (let i = 0; i < lines.length; i++) {
-        const t = lines[i].trim();
-        if (t.startsWith('#EXTINF')) {
-            const d = parseFloat(t.slice(8));
-            if (d > 0) pendingInf = d;
-            continue;
-        }
-        // 注意排除 #EXT-X-DISCONTINUITY-SEQUENCE 标签
-        if (t.startsWith('#EXT-X-DISCONTINUITY') && t.indexOf('-SEQUENCE') < 0) {
-            if (!firstBlockDone) firstBlockDone = true;
-            continue;
-        }
-        if (t && !t.startsWith('#')) {
-            if (firstBlockDone) hasMoreAfter = true;
-            else { blockDur += pendingInf; blockSegs++; }
-            pendingInf = 0;
-        }
-    }
-    if (blockSegs > 0 && hasMoreAfter && blockDur > 0 && blockDur < limit) return blockSegs;
-    return 0;
-}
-
-function stripLeadingSegments(manifestText, skipSegs) {// 浏览器侧跳过片头广告：成对删除前 skipSegs 个分片（#EXTINF+URL），修正 MEDIA-SEQUENCE 兼容 AES 隐式 IV
-    const lines = manifestText.split('\n');
-    // 至少保留 1 个分片：skip 超过总数时不破坏清单（保播放优先）
-    const totalSegs = lines.filter(l => l.trim().startsWith('#EXTINF')).length;
-    const n = Math.min(parseInt(skipSegs, 10) || 0, Math.max(0, totalSegs - 1));
-    if (n <= 0 || typeof manifestText !== 'string' || manifestText.indexOf('#EXTINF') < 0) return manifestText;
-    const out = [];
-    let removed = 0;
-    let seq = 0;
-    let hasSeqLine = false;
-    let seqLineIdx = -1;
-    for (let i = 0; i < lines.length; i++) {
-        const t = lines[i].trim();
-        if (t.startsWith('#EXT-X-MEDIA-SEQUENCE')) {
-            seq = parseInt(t.split(':')[1], 10) || 0;
-            hasSeqLine = true;
-            seqLineIdx = out.length;
-            out.push(lines[i]);
-            continue;
-        }
-        // 连续 DISCONTINUITY 去重：广告块被删后会残留相邻边界标签，会产生空 discontinuity
-        if (t.startsWith('#EXT-X-DISCONTINUITY')) {
-            const last = out.length ? out[out.length - 1].trim() : '';
-            if (last.startsWith('#EXT-X-DISCONTINUITY')) continue;
-        }
-        if (removed < n && t.startsWith('#EXTINF')) {
-            removed++;
-            // 删除 EXTINF 后，跳过其后的标签行（KEY/DISCONTINUITY 等保留），找到第一个非注释行（分片 URL）一并删除
-            let j = i + 1;
-            while (j < lines.length) {
-                const nt = lines[j].trim();
-                if (!nt || nt.startsWith('#')) { j++; continue; }
-                break;
-            }
-            if (j < lines.length) i = j;
-            continue;
-        }
-        out.push(lines[i]);
-    }
-    if (removed === 0) return manifestText;
-    // 隐式 IV = MEDIA-SEQUENCE + 分片索引：删除分片后必须同步偏移序列号，否则 AES 解密失败
-    const newSeq = seq + removed;
-    if (hasSeqLine && seqLineIdx >= 0) {
-        out[seqLineIdx] = '#EXT-X-MEDIA-SEQUENCE:' + newSeq;
-    } else {
-        // VOD 清单常省略 MEDIA-SEQUENCE（默认 0），删除分片后需显式声明
-        const hdr = out.findIndex(l => l.trim().startsWith('#EXTM3U'));
-        out.splice(hdr >= 0 ? hdr + 1 : 0, 0, '#EXT-X-MEDIA-SEQUENCE:' + newSeq);
-    }
-    return out.join('\n');
 }
 
 async function handleParse(rawUrl) {// 解析播放地址
