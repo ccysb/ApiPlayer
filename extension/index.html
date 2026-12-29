@@ -304,10 +304,11 @@
     </div>
 
     <div class="flex border-b border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50">
-      <button @click="settingsTab='basic'" class="px-4 py-3 font-medium text-sm border-b-2 transition-all flex-1" :class="settingsTab==='basic'?'border-primary-500 text-primary-600 dark:text-primary-400 bg-white dark:bg-gray-900':'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'">基础</button>
-      <button @click="settingsTab='layout'" class="px-4 py-3 font-medium text-sm border-b-2 transition-all flex-1" :class="settingsTab==='layout'?'border-primary-500 text-primary-600 dark:text-primary-400 bg-white dark:bg-gray-900':'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'">布局</button>
-      <button @click="settingsTab='sources'" class="px-4 py-3 font-medium text-sm border-b-2 transition-all flex-1" :class="settingsTab==='sources'?'border-primary-500 text-primary-600 dark:text-primary-400 bg-white dark:bg-gray-900':'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'">API源</button>
-      <button @click="settingsTab='data'" class="px-4 py-3 font-medium text-sm border-b-2 transition-all flex-1" :class="settingsTab==='data'?'border-primary-500 text-primary-600 dark:text-primary-400 bg-white dark:bg-gray-900':'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'">数据</button>
+      <button @click="settingsTab='basic'" class="px-2 sm:px-4 py-3 font-medium text-sm border-b-2 transition-all flex-1 whitespace-nowrap" :class="settingsTab==='basic'?'border-primary-500 text-primary-600 dark:text-primary-400 bg-white dark:bg-gray-900':'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'">基础</button>
+      <button @click="settingsTab='layout'" class="px-2 sm:px-4 py-3 font-medium text-sm border-b-2 transition-all flex-1 whitespace-nowrap" :class="settingsTab==='layout'?'border-primary-500 text-primary-600 dark:text-primary-400 bg-white dark:bg-gray-900':'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'">布局</button>
+      <button @click="settingsTab='sources'" class="px-2 sm:px-4 py-3 font-medium text-sm border-b-2 transition-all flex-1 whitespace-nowrap" :class="settingsTab==='sources'?'border-primary-500 text-primary-600 dark:text-primary-400 bg-white dark:bg-gray-900':'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'">API源</button>
+      <button @click="settingsTab='data'" class="px-2 sm:px-4 py-3 font-medium text-sm border-b-2 transition-all flex-1 whitespace-nowrap" :class="settingsTab==='data'?'border-primary-500 text-primary-600 dark:text-primary-400 bg-white dark:bg-gray-900':'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'">数据</button>
+      <button @click="settingsTab='about'" class="px-2 sm:px-4 py-3 font-medium text-sm border-b-2 transition-all flex-1 whitespace-nowrap" :class="settingsTab==='about'?'border-primary-500 text-primary-600 dark:text-primary-400 bg-white dark:bg-gray-900':'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'">关于</button>
     </div>
 
     <div class="flex-1 overflow-y-auto p-4">
@@ -570,6 +571,46 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <div x-show="settingsTab==='about'" class="space-y-5">
+        <div class="flex flex-col items-center text-center pt-2">
+          <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow-lg shadow-primary-500/25 mb-3">
+            <svg class="w-8 h-8 text-white ml-1" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          </div>
+          <h3 class="text-xl font-bold tracking-tight">ApiPlayer</h3>
+          <p class="text-xs text-gray-500 mt-1">CMS 聚合播放器 · <span x-text="appVersionLabel"></span></p>
+        </div>
+
+        <div class="p-4 rounded-xl bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700">
+          <p class="text-sm leading-relaxed text-gray-600 dark:text-gray-300">一个基于 Cloudflare Workers 的单文件 CMS 聚合播放器。无需后端数据库，全部配置与数据保存在浏览器本地；支持多源聚合、HLS.js / ArtPlayer 双播放内核、片头片尾跳过、收藏历史与 Gist 同步，可部署为在线站点，也可作为浏览器扩展离线使用。</p>
+          <div class="flex flex-wrap gap-1.5 mt-3">
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300">多源聚合</span>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300">双播放内核</span>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300">Gist 同步</span>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-primary-50 dark:bg-primary-900/30 text-primary-600 dark:text-primary-300">浏览器扩展</span>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-sm font-medium mb-2">GitHub 地址</label>
+          <a href="https://github.com/ccysb/ApiPlayer" target="_blank" rel="noopener noreferrer" class="flex items-center gap-3 p-3 rounded-xl bg-gray-50 dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700 transition-colors group">
+            <svg class="w-5 h-5 flex-shrink-0 text-gray-800 dark:text-gray-100" fill="currentColor" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
+            <div class="flex-1 min-w-0">
+              <div class="text-sm font-medium">ccysb/ApiPlayer</div>
+              <div class="text-xs text-gray-500 truncate">https://github.com/ccysb/ApiPlayer</div>
+            </div>
+            <svg class="w-4 h-4 flex-shrink-0 text-gray-400 group-hover:text-primary-500 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+          </a>
+          <p class="text-xs text-gray-500 mt-2">源码、更新记录与部署文档均托管在 GitHub，欢迎 Star、提交 Issue 或 PR。</p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <a href="https://github.com/ccysb/ApiPlayer#readme" target="_blank" rel="noopener noreferrer" class="p-2.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-center text-xs font-medium transition-colors">使用文档</a>
+          <a href="https://github.com/ccysb/ApiPlayer/issues" target="_blank" rel="noopener noreferrer" class="p-2.5 rounded-xl bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 text-center text-xs font-medium transition-colors">问题反馈</a>
+        </div>
+
+        <p class="text-center text-xs text-gray-400">MIT License · 所有数据仅保存在本地浏览器</p>
       </div>
     </div>
   </div>

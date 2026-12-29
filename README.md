@@ -8,6 +8,16 @@
   <a href="https://github.com/ccysb/ApiPlayer/actions/workflows/ci.yml"><img src="https://github.com/ccysb/ApiPlayer/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
+## 界面预览
+
+![ApiPlayer 主界面](图片/0.webp)
+
+| 设置 · 基础 | 设置 · 布局 |
+| :---: | :---: |
+| ![基础设置](图片/4.png) | ![布局设置](图片/1.png) |
+| **设置 · API 源** | **设置 · 数据与同步** |
+| ![API源管理](图片/3.png) | ![数据与 Gist 同步](图片/2.png) |
+
 ## 一键部署
 
 | 平台 | 部署 |
@@ -56,15 +66,39 @@ pnpm dev                   # wrangler dev
 
 打开终端提示的地址（Node 默认 `http://localhost:3000`，Wrangler 默认 `http://localhost:8787`），进入右上角**设置 → API源**添加你的 CMS 接口即可开始使用。
 
-### 浏览器扩展
+### 浏览器扩展（下载与安装）
+
+浏览器扩展（Manifest V3）把播放器打包成独立应用，**无需部署服务器、无需配置代理**，安装后离线可用，所有数据保存在扩展自己的本地存储中。
+
+#### 下载 / 获取扩展
+
+| 方式 | 适用 | 做法 |
+| --- | --- | --- |
+| **A. 直接下载仓库（推荐，免构建）** | 只想用、不想装 Node | 打开 [GitHub 仓库](https://github.com/ccysb/ApiPlayer) → `Code` → `Download ZIP`，解压后在 `extension/` 目录即可直接加载（仓库已包含构建好的扩展产物） |
+| **B. 克隆后自行构建** | 想改代码 / 跟随最新提交 | `git clone https://github.com/ccysb/ApiPlayer.git` → `pnpm install` → `pnpm build:extension`，产物输出到 `extension/` |
+| **C. 打包成 CRX / 商店 ZIP** | 需要离线分发包 | `pnpm build:crx`，在 `crx-output/` 生成 `ApiPlayer.crx` 与 `apiplayer-store.zip` |
 
 ```bash
-pnpm build:extension       # 生成 extension/ 目录
+# 方式 B：从源码构建扩展
+pnpm install
+pnpm build:extension       # 生成 extension/ 目录（静态页 + Tailwind + 扩展外置脚本）
 ```
 
-在 `chrome://extensions`（Edge 为 `edge://extensions`）打开「开发者模式」→「加载已解压的扩展程序」→ 选择 `extension/` 目录。点击工具栏图标会在新标签页打开播放器。
+#### 安装步骤（Chrome / Edge）
 
-关于"未知来源"警告、CRX 安装方式对比与企业策略安装，见 [INSTALL.md](INSTALL.md) 与下方 [CRX 打包](#crx-打包)。
+1. 打开扩展管理页：Chrome 输入 `chrome://extensions`，Edge 输入 `edge://extensions`；
+2. 打开右上角的**开发者模式**开关；
+3. 点击**加载已解压的扩展程序**（Edge 为「加载解压缩的扩展」）；
+4. 选择上一步得到的 `extension/` 目录（需包含 `manifest.json`）；
+5. 点击工具栏中的 **ApiPlayer** 图标，会在新标签页打开播放器；进入「设置 → API源」添加你的 CMS 接口即可使用。
+
+#### 说明与注意事项
+
+- **直连模式**：扩展没有同源服务端，会自动以直连方式请求 API（`manifest.json` 已声明 `<all_urls>` 主机权限），无需填写代理地址；
+- **启动提示**：每次浏览器启动时可能提示「停用开发者模式扩展」，选择**保留**即可；
+- **更新方式**：这种方式安装的扩展不会自动更新。更新代码后重新 `pnpm build:extension`，再到扩展管理页点击该扩展的「重新加载」按钮；
+- **数据独立**：扩展与网页版属于不同来源，LocalStorage 互不相通；可通过「设置 → 数据」导出 / 导入全部数据，或配置 GitHub Gist 同步在两处之间迁移；
+- **关于 CRX**：项目**未上架** Chrome / Edge 扩展商店，新版 Chrome / Edge 已禁止拖拽安装本地 `.crx`（会提示「此扩展不是来自任何已知来源」）。CRX 安装方式对比、企业策略强制安装与私钥说明见 [INSTALL.md](INSTALL.md) 与下方 [CRX 打包](#crx-打包)。
 
 ## 部署方式
 

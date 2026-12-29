@@ -56,6 +56,15 @@ try {
         } else {
             console.log(`PASS  版本号一致（${pkg.version}）`);
         }
+        // 设置中心「关于」页显示的版本号同样以 package.json 为唯一真源
+        const appVer = source.match(/appVersion:\s*'([^']+)'/);
+        if (!appVer) {
+            fails.push('worker.js 缺少 appVersion 字段（设置中心-关于页版本号）');
+        } else if (appVer[1] !== pkg.version) {
+            fails.push(`版本不一致：package.json=${pkg.version}，worker.js appVersion=${appVer[1]}`);
+        } else {
+            console.log(`PASS  关于页版本号一致（v${appVer[1]}）`);
+        }
     }
 } catch (e) {
     fails.push('解析 package.json / manifest.json 失败：' + e.message);

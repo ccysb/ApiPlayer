@@ -32,6 +32,7 @@ function app() {// 应用函数
         mobileSearchOpen: false,
         showSourceBlacklistPicker: false,
         settingsTab: 'basic',
+        appVersion: '1.0.6',
         editingIdx: null,
         editingSource: {
             name: '',
@@ -114,6 +115,9 @@ function app() {// 应用函数
                 }
             }, { rootMargin: '200px' });
             this._observer.observe(sentinel);
+        },
+        get appVersionLabel() {// 设置中心-关于 显示的版本号（与 package.json / manifest 保持一致，由 check:artifacts 校验）
+            return 'v' + this.appVersion;
         },
         get activeSourceName() {// 当前 API 源名称（供顶栏显示）
             const s = this.getActiveSource();
