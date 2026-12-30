@@ -90,15 +90,40 @@ if (exists('extension/index.html')) {
 }
 
 // 4) 油猴脚本产物必须与构建脚本输出一致（避免改了页面忘记重新生成 apiplayer.user.js）
+// 注意：内嵌页面以 gzip 压缩存储，压缩字节随 Node 内置 zlib 版本略有差异，
+// 因此不做整文件逐字节比较，而是分别校验「脚本主体（metadata + runtime）」与「解压后的内嵌页面」。
 try {
-    const { buildUserscript } = await import('./build-userscript.mjs');
+    const { buildUserscript, buildStandaloneHtml } = await import('./build-userscript.mjs');
+    const { gunzipSync } = await import('node:zlib');
     const expected = buildUserscript();
+    const normalize = (s) => s.replace(/\r\n/g, '\n');
+    const stripPayload = (s) => s.replace(/var APP_HTML_GZ = '[^']*';/, "var APP_HTML_GZ = '__APP_HTML_GZ__';");
     if (!exists('apiplayer.user.js')) {
         fails.push('缺少 apiplayer.user.js，请先运行 pnpm build:userscript');
-    } else if (read('apiplayer.user.js').replace(/\r\n/g, '\n') !== expected) {
-        fails.push('apiplayer.user.js 与构建脚本输出不一致，请重新运行 pnpm build:userscript');
     } else {
-        console.log('PASS  apiplayer.user.js 与构建脚本输出一致');
+        const actual = normalize(read('apiplayer.user.js'));
+        const payload = actual.match(/var APP_HTML_GZ = '([^']+)';/);
+        let ok = true;
+        if (stripPayload(actual) !== stripPayload(expected)) {
+            fails.push('apiplayer.user.js 的脚本主体与构建脚本不一致，请重新运行 pnpm build:userscript');
+            ok = false;
+        }
+        if (!payload) {
+            fails.push('apiplayer.user.js 缺少内嵌页面载荷');
+            ok = false;
+        } else {
+            try {
+                const decoded = gunzipSync(Buffer.from(payload[1], 'base64')).toString('utf8');
+                if (decoded !== buildStandaloneHtml()) {
+                    fails.push('apiplayer.user.js 内嵌页面与当前构建产物不一致，请重新运行 pnpm build:userscript');
+                    ok = false;
+                }
+            } catch (e) {
+                fails.push('apiplayer.user.js 内嵌页面解压失败：' + (e && e.message ? e.message : e));
+                ok = false;
+            }
+        }
+        if (ok) console.log('PASS  apiplayer.user.js 与构建脚本输出一致（脚本主体 + 内嵌页面）');
     }
 } catch (e) {
     fails.push('油猴脚本校验失败：' + (e && e.message ? e.message : e));

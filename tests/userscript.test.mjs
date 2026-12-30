@@ -26,10 +26,16 @@ test('油猴脚本 metadata：版本与 package.json 一致，链接全部指向
     assert.ok(meta.includes('// @grant        unsafeWindow'));
 });
 
-test('仓库内 apiplayer.user.js 与构建输出逐字节一致', () => {
+test('仓库内 apiplayer.user.js 与构建输出一致（脚本主体逐字节、内嵌页面解压后逐字节）', () => {
     const out = buildUserscript();
     const file = fs.readFileSync(new URL('apiplayer.user.js', root), 'utf8').replace(/\r\n/g, '\n');
-    assert.equal(file, out);
+    const strip = (s) => s.replace(/var APP_HTML_GZ = '[^']*';/, "var APP_HTML_GZ = '__APP_HTML_GZ__';");
+    // gzip 字节随 zlib 版本而异，因此脚本主体单独比较，载荷解压后比较
+    assert.equal(strip(file), strip(out));
+    const m = file.match(/var APP_HTML_GZ = '([^']+)';/);
+    assert.ok(m);
+    const decoded = zlib.gunzipSync(Buffer.from(m[1], 'base64')).toString('utf8');
+    assert.equal(decoded, buildStandaloneHtml());
 });
 
 test('内嵌页面为自包含单文件：无外部 vendor / app.js 引用，并注入桥接引导', () => {

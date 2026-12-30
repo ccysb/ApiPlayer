@@ -49,8 +49,10 @@ jobs:
       - name: 构建油猴脚本
         run: pnpm build:userscript
 
+      # 只比对由 worker.js 纯字符串生成的产物；apiplayer.user.js 的 gzip 载荷随 zlib 版本略有差异，
+      # 已由上一步 pnpm check 做「脚本主体 + 解压后页面」的语义校验；vendor 下第三方库/预编译 CSS 不参与比对。
       - name: 校验仓库产物与构建结果一致
-        run: git diff --exit-code -- index.html extension apiplayer.user.js
+        run: git diff --exit-code -- index.html extension/index.html extension/app.js
 
       - name: 写入 CRX 签名私钥（可选，仓库 Secret：CRX_KEY）
         env:
