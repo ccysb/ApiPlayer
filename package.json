@@ -17,6 +17,7 @@
     "build:static": "node scripts/build-static.mjs",
     "build:tailwind": "node scripts/build-tailwind.mjs",
     "build:extension": "node scripts/build-static.mjs && node scripts/build-tailwind.mjs && node scripts/build-extension.mjs",
+    "build:userscript": "node scripts/build-userscript.mjs",
     "build:crx": "node scripts/build-static.mjs && node scripts/build-tailwind.mjs && node scripts/build-extension.mjs && node scripts/build-crx.mjs",
     "test": "node --test",
     "check:artifacts": "node scripts/check-artifacts.mjs",

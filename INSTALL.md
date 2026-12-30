@@ -2,6 +2,12 @@
 
 ApiPlayer 提供浏览器扩展，但**没有上架 Chrome / Edge 扩展商店**，因此安装方式和普通商店扩展不同。请先读完下面的说明，选择适合你的方式。
 
+> **直接下载现成产物**：每次发布（`Release` 工作流）会自动把以下文件上传到 [GitHub Releases](https://github.com/ccysb/ApiPlayer/releases/latest)：
+> - `apiplayer-store.zip`：解压即得 `extension/` 目录，可直接用下方「方式一：开发者模式加载」（无需 Node / 构建）；
+> - `ApiPlayer.crx`、`update.xml`、`chrome-forcelist.reg`、`edge-forcelist.reg`：CRX 安装与企业策略分发（`update.xml` 的 `codebase` 已指向 Releases 最新 CRX）；
+> - `apiplayer.user.js`：油猴脚本版本，免部署免扩展，安装方式见 [README · 油猴脚本](README.md#油猴脚本tampermonkey--violentmonkey)。
+> - 若需固定扩展 ID，请在仓库配置 Secret `CRX_KEY`，见 [README · GitHub Actions 自动打包与下载](README.md#github-actions-自动打包与下载)。
+
 ## 关于"此扩展不是来自任何已知来源"警告
 
 把 `ApiPlayer.crx` 拖到浏览器扩展页时，新版 Chrome（116+）/ Edge 会提示：

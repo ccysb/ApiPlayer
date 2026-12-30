@@ -74,8 +74,9 @@ function app() {// 应用函数
         _gistLastPayload: '',
         _gistTimer: null,
         init() {// 初始化
-            // 浏览器扩展没有同源服务端，改用直连模式（扩展 host_permissions 允许跨域请求）
-            this.directMode = this.isExtensionContext();
+            // 浏览器扩展 / 油猴脚本没有同源服务端，改用直连模式（host_permissions 或 GM_xmlhttpRequest 允许跨域请求）
+            // 油猴脚本内嵌页通过 window.__API_PLAYER_DIRECT__ 声明直连，并由注入的 fetch 桥接接管跨域请求
+            this.directMode = this.isExtensionContext() || (typeof window !== 'undefined' && !!window.__API_PLAYER_DIRECT__);
             // 合并默认 cfg，兼容旧版本 localStorage 缺失字段
             const def = JSON.parse('{"theme":"auto","autoNext":true,"rememberSpeed":true,"playerType":"native","loadMode":"page","hiddenTypes":"","autoLoadMore":true,"skipIntro":false,"skipOutro":false,"introTime":0,"outroTime":0,"listLayout":"poster","cardWall":false,"apiProxy":"","cardTags":{"tl":"area","tr":"","bl":"","br":"hits","sub1":"type","sub2":"year"}}');
             this.cfg = Object.assign({}, def, this.cfg);

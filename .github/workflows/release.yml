@@ -1,0 +1,152 @@
+name: Release
+
+# 推送 v* 标签或在 Actions 页面手动运行时：构建扩展 / 油猴脚本 / CRX，
+# 上传 Actions Artifacts，并发布到 GitHub Releases 提供下载：
+#   https://github.com/<owner>/<repo>/releases/latest
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码（含标签历史，用于生成更新日志）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 语法与产物校验
+        run: pnpm check
+
+      - name: 单元测试
+        run: pnpm test
+
+      - name: 构建扩展（静态页 + Tailwind + 扩展）
+        run: pnpm build:extension
+
+      - name: 构建油猴脚本
+        run: pnpm build:userscript
+
+      - name: 校验仓库产物与构建结果一致
+        run: git diff --exit-code -- index.html extension apiplayer.user.js
+
+      - name: 写入 CRX 签名私钥（可选，仓库 Secret：CRX_KEY）
+        env:
+          CRX_KEY: ${{ secrets.CRX_KEY }}
+        run: |
+          if [ -n "$CRX_KEY" ]; then
+            printf '%s' "$CRX_KEY" | base64 -d > "$RUNNER_TEMP/ApiPlayer.pem"
+            echo "CRX_KEY_FILE=$RUNNER_TEMP/ApiPlayer.pem" >> "$GITHUB_ENV"
+            echo "已使用仓库 Secret CRX_KEY 签名，扩展 ID 保持稳定"
+          else
+            echo "未配置 CRX_KEY，使用临时私钥签名（扩展 ID 每次构建都会变化）"
+            {
+              echo ""
+              echo "> ⚠️ 未配置仓库 Secret \`CRX_KEY\`：本次 CRX 使用临时私钥签名，扩展 ID 在下次发布时会变化。"
+              echo "> 固定扩展 ID 的方法见 [README · CRX 打包](https://github.com/${{ github.repository }}#crx-打包)。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 打包 CRX（更新清单指向 GitHub Releases）
+        run: |
+          HOST="https://github.com/${{ github.repository }}/releases/latest/download"
+          if [ -n "$CRX_KEY_FILE" ]; then
+            node scripts/build-crx.mjs --key "$CRX_KEY_FILE" --host "$HOST" | tee crx-build.log
+          else
+            node scripts/build-crx.mjs --host "$HOST" | tee crx-build.log
+          fi
+          EXT_ID=$(grep -oE '[a-p]{32}' crx-build.log | head -n 1 || true)
+          echo "EXT_ID=$EXT_ID" >> "$GITHUB_ENV"
+          echo "扩展 ID：$EXT_ID"
+
+      - name: 上传 Actions 构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: apiplayer-release-${{ github.ref_name }}
+          if-no-files-found: error
+          path: |
+            crx-output/ApiPlayer.crx
+            crx-output/apiplayer-store.zip
+            crx-output/update.xml
+            crx-output/chrome-forcelist.reg
+            crx-output/edge-forcelist.reg
+            apiplayer.user.js
+
+      - name: 生成 Release 说明
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          REPO="${{ github.repository }}"
+          DL="https://github.com/$REPO/releases/latest/download"
+          PREV=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+          {
+            echo "## ApiPlayer $TAG"
+            echo ""
+            echo "### 下载"
+            echo ""
+            echo "| 文件 | 说明 |"
+            echo "| --- | --- |"
+            echo "| [ApiPlayer.crx]($DL/ApiPlayer.crx) | CRX3 扩展包（自签名；安装方式见 [INSTALL.md](https://github.com/$REPO/blob/main/INSTALL.md)） |"
+            echo "| [apiplayer-store.zip]($DL/apiplayer-store.zip) | 解压即得 \`extension/\` 目录，可直接「加载已解压的扩展程序」，也可上传扩展商店 |"
+            echo "| [apiplayer.user.js]($DL/apiplayer.user.js) | 油猴脚本（Tampermonkey / Violentmonkey），免部署、免扩展 |"
+            echo "| [update.xml]($DL/update.xml) | 自托管 / 企业策略更新清单（codebase 指向本 Release） |"
+            echo "| [chrome-forcelist.reg]($DL/chrome-forcelist.reg) / [edge-forcelist.reg]($DL/edge-forcelist.reg) | 企业策略强制安装注册表（仅组织管理设备） |"
+            echo ""
+            echo "### 扩展信息"
+            echo ""
+            echo "- 版本：\`$VERSION\`"
+            echo "- 扩展 ID：\`${EXT_ID:-未知}\`"
+            if [ -n "$CRX_KEY_FILE" ]; then
+              echo "- 签名私钥：仓库 Secret \`CRX_KEY\`（扩展 ID 稳定，可覆盖更新）"
+            else
+              echo "- 签名私钥：临时私钥（未配置 \`CRX_KEY\`，下次发布扩展 ID 会变化）"
+            fi
+            echo ""
+            echo "### 更新内容"
+            echo ""
+            if [ -n "$PREV" ]; then
+              git log --pretty=format:'- %s' "$PREV..HEAD"
+            else
+              git log --pretty=format:'- %s' -20
+            fi
+            echo ""
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: 发布 / 更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          FILES=(crx-output/ApiPlayer.crx crx-output/apiplayer-store.zip crx-output/update.xml crx-output/chrome-forcelist.reg crx-output/edge-forcelist.reg apiplayer.user.js)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --title "ApiPlayer $TAG" --notes-file release-notes.md --latest
+          elif git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "${FILES[@]}" --title "ApiPlayer $TAG" --notes-file release-notes.md --latest
+          else
+            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --title "ApiPlayer $TAG" --notes-file release-notes.md --latest
+          fi

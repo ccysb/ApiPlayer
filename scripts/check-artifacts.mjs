@@ -89,6 +89,21 @@ if (exists('extension/index.html')) {
     }
 }
 
+// 4) 油猴脚本产物必须与构建脚本输出一致（避免改了页面忘记重新生成 apiplayer.user.js）
+try {
+    const { buildUserscript } = await import('./build-userscript.mjs');
+    const expected = buildUserscript();
+    if (!exists('apiplayer.user.js')) {
+        fails.push('缺少 apiplayer.user.js，请先运行 pnpm build:userscript');
+    } else if (read('apiplayer.user.js').replace(/\r\n/g, '\n') !== expected) {
+        fails.push('apiplayer.user.js 与构建脚本输出不一致，请重新运行 pnpm build:userscript');
+    } else {
+        console.log('PASS  apiplayer.user.js 与构建脚本输出一致');
+    }
+} catch (e) {
+    fails.push('油猴脚本校验失败：' + (e && e.message ? e.message : e));
+}
+
 if (fails.length) {
     console.error('\n产物校验失败：');
     fails.forEach((f) => console.error('  - ' + f));
