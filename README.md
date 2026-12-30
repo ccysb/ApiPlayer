@@ -115,6 +115,8 @@ pnpm build:extension       # 生成 extension/ 目录（静态页 + Tailwind + �
 3. 打开任意网页，点击右下角紫色悬浮按钮 → 进入「设置 → API源」添加你的 CMS 接口即可使用。
 
 > 脚本元数据中的主页、源码、问题反馈、更新地址全部指向本仓库（`@homepageURL` / `@supportURL` / `@source` / `@namespace` → GitHub 仓库，`@updateURL` / `@downloadURL` → `main` 分支的 `apiplayer.user.js`）。Tampermonkey 会按 `@version` 自动检查更新，发版时把新版本号写入 `package.json` 并重新生成脚本即可推送升级。
+>
+> 若 `raw.githubusercontent.com` 访问不畅，可改用 Release 附件 [apiplayer.user.js](https://github.com/ccysb/ApiPlayer/releases/latest/download/apiplayer.user.js) 或 jsDelivr 镜像 `https://cdn.jsdelivr.net/gh/ccysb/ApiPlayer@main/apiplayer.user.js` 安装。
 
 #### 特点
 
