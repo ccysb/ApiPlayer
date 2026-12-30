@@ -92,41 +92,50 @@ if (exists('extension/index.html')) {
 // 4) 油猴脚本产物必须与构建脚本输出一致（避免改了页面忘记重新生成 apiplayer.user.js）
 // 注意：内嵌页面以 gzip 压缩存储，压缩字节随 Node 内置 zlib 版本略有差异，
 // 因此不做整文件逐字节比较，而是分别校验「脚本主体（metadata + runtime）」与「解压后的内嵌页面」。
-try {
-    const { buildUserscript, buildStandaloneHtml } = await import('./build-userscript.mjs');
-    const { gunzipSync } = await import('node:zlib');
-    const expected = buildUserscript();
-    const normalize = (s) => s.replace(/\r\n/g, '\n');
-    const stripPayload = (s) => s.replace(/var APP_HTML_GZ = '[^']*';/, "var APP_HTML_GZ = '__APP_HTML_GZ__';");
-    if (!exists('apiplayer.user.js')) {
-        fails.push('缺少 apiplayer.user.js，请先运行 pnpm build:userscript');
-    } else {
-        const actual = normalize(read('apiplayer.user.js'));
-        const payload = actual.match(/var APP_HTML_GZ = '([^']+)';/);
-        let ok = true;
-        if (stripPayload(actual) !== stripPayload(expected)) {
-            fails.push('apiplayer.user.js 的脚本主体与构建脚本不一致，请重新运行 pnpm build:userscript');
-            ok = false;
-        }
-        if (!payload) {
-            fails.push('apiplayer.user.js 缺少内嵌页面载荷');
-            ok = false;
+// 若 extension/index.html 处于 build-static 刚覆盖后的原始内嵌中间态（如 ci.yml 的产物复核步骤），
+// 无法重建外置版扩展产物，此时跳过并提示（CI 前面的 pnpm check 已在正常态完成过校验）。
+const extHtmlForUserscript = exists('extension/index.html') ? read('extension/index.html') : '';
+if (!extHtmlForUserscript) {
+    fails.push('缺少 extension/index.html，请先运行 pnpm build:extension');
+} else if (!extHtmlForUserscript.includes('vendor/alpine.js')) {
+    console.log('SKIP  extension/index.html 为原始内嵌版（build-static 中间态），跳过油猴脚本校验');
+} else {
+    try {
+        const { buildUserscript, buildStandaloneHtml } = await import('./build-userscript.mjs');
+        const { gunzipSync } = await import('node:zlib');
+        const expected = buildUserscript();
+        const normalize = (s) => s.replace(/\r\n/g, '\n');
+        const stripPayload = (s) => s.replace(/var APP_HTML_GZ = '[^']*';/, "var APP_HTML_GZ = '__APP_HTML_GZ__';");
+        if (!exists('apiplayer.user.js')) {
+            fails.push('缺少 apiplayer.user.js，请先运行 pnpm build:userscript');
         } else {
-            try {
-                const decoded = gunzipSync(Buffer.from(payload[1], 'base64')).toString('utf8');
-                if (decoded !== buildStandaloneHtml()) {
-                    fails.push('apiplayer.user.js 内嵌页面与当前构建产物不一致，请重新运行 pnpm build:userscript');
-                    ok = false;
-                }
-            } catch (e) {
-                fails.push('apiplayer.user.js 内嵌页面解压失败：' + (e && e.message ? e.message : e));
+            const actual = normalize(read('apiplayer.user.js'));
+            const payload = actual.match(/var APP_HTML_GZ = '([^']+)';/);
+            let ok = true;
+            if (stripPayload(actual) !== stripPayload(expected)) {
+                fails.push('apiplayer.user.js 的脚本主体与构建脚本不一致，请重新运行 pnpm build:userscript');
                 ok = false;
             }
+            if (!payload) {
+                fails.push('apiplayer.user.js 缺少内嵌页面载荷');
+                ok = false;
+            } else {
+                try {
+                    const decoded = gunzipSync(Buffer.from(payload[1], 'base64')).toString('utf8');
+                    if (decoded !== buildStandaloneHtml()) {
+                        fails.push('apiplayer.user.js 内嵌页面与当前构建产物不一致，请重新运行 pnpm build:userscript');
+                        ok = false;
+                    }
+                } catch (e) {
+                    fails.push('apiplayer.user.js 内嵌页面解压失败：' + (e && e.message ? e.message : e));
+                    ok = false;
+                }
+            }
+            if (ok) console.log('PASS  apiplayer.user.js 与构建脚本输出一致（脚本主体 + 内嵌页面）');
         }
-        if (ok) console.log('PASS  apiplayer.user.js 与构建脚本输出一致（脚本主体 + 内嵌页面）');
+    } catch (e) {
+        fails.push('油猴脚本校验失败：' + (e && e.message ? e.message : e));
     }
-} catch (e) {
-    fails.push('油猴脚本校验失败：' + (e && e.message ? e.message : e));
 }
 
 if (fails.length) {
